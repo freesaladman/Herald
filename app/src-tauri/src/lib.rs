@@ -11,6 +11,7 @@ use herald_core::provider::ProviderRegistry;
 use herald_core::secrets::{KeyringSecretStore, SecretStore};
 use herald_core::store::{SqliteStore, Store};
 use herald_provider_ado::AdoProviderFactory;
+use herald_provider_sentry::SentryProviderFactory;
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use tauri::{AppHandle, Manager, RunEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
@@ -30,8 +31,7 @@ mod windows;
 const CONFIG_FILE: &str = "config.toml";
 const CONFIG_DEBOUNCE: Duration = Duration::from_millis(500);
 const LOG_FILES_KEPT: usize = 7;
-const DEFAULT_LOG_FILTER: &str =
-    "info,herald_core=debug,herald_provider_ado=debug,herald_app_lib=debug";
+const DEFAULT_LOG_FILTER: &str = "info,herald_core=debug,herald_provider_ado=debug,herald_provider_sentry=debug,herald_app_lib=debug";
 /// Appended last so `RUST_LOG` can't enable TRACE here: the handshake logs the Authorization header.
 const LOG_CLAMP: [&str; 2] = ["tungstenite=debug", "tokio_tungstenite=debug"];
 
@@ -76,7 +76,10 @@ pub fn request_quit(app: &AppHandle) {
 }
 
 fn build_registry() -> Arc<ProviderRegistry> {
-    Arc::new(ProviderRegistry::new(vec![Arc::new(AdoProviderFactory)]))
+    Arc::new(ProviderRegistry::new(vec![
+        Arc::new(AdoProviderFactory),
+        Arc::new(SentryProviderFactory),
+    ]))
 }
 
 /// Parse + provider validation of `text`; all problems come back together.

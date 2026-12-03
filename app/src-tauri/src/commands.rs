@@ -100,6 +100,7 @@ fn build_activated(original: &Event, now: DateTime<Utc>) -> Event {
     e.url.clone_from(&original.url);
     e.repo.clone_from(&original.repo);
     e.pr.clone_from(&original.pr);
+    e.issue.clone_from(&original.issue);
     e.branch.clone_from(&original.branch);
     e.run.clone_from(&original.run);
     e.deployment.clone_from(&original.deployment);
@@ -724,7 +725,7 @@ pub fn hide_pane(app: AppHandle) {
 mod tests {
     use super::*;
     use chrono::TimeZone;
-    use herald_core::event::{ConnectionRef, LocalPaths, PrRef, PrRole, RepoRef, RunRef};
+    use herald_core::event::{ConnectionRef, IssueRef, LocalPaths, PrRef, PrRole, RepoRef, RunRef};
     use herald_core::secrets::MemorySecretStore;
 
     #[tokio::test]
@@ -818,6 +819,11 @@ mod tests {
             result: "failed".into(),
             stage: None,
         });
+        e.issue = Some(IssueRef {
+            id: "42".into(),
+            short_id: "PROJ-A".into(),
+            ..IssueRef::default()
+        });
         e.local = Some(LocalPaths {
             repo_path: Some("/r".into()),
             worktree_path: None,
@@ -844,6 +850,7 @@ mod tests {
         assert_eq!(a.local, o.local);
         assert_eq!(a.repo, o.repo);
         assert_eq!(a.pr, o.pr);
+        assert_eq!(a.issue, o.issue);
         assert_eq!(a.run, o.run);
         assert_eq!(a.data["originalId"], o.id);
         assert_eq!(a.data["originalType"], "pr.created");

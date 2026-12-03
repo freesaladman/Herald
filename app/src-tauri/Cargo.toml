@@ -21,6 +21,7 @@ tauri-build = { workspace = true }
 [dependencies]
 herald-core = { path = "../../crates/core" }
 herald-provider-ado = { path = "../../crates/provider-ado" }
+herald-provider-sentry = { path = "../../crates/provider-sentry" }
 tauri = { workspace = true, features = ["tray-icon", "image-png", "macos-private-api"] }
 tauri-plugin-single-instance = { workspace = true }
 tauri-plugin-autostart = { workspace = true }

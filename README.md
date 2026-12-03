@@ -1,9 +1,9 @@
 # Herald
 
-A tray app that watches your Azure DevOps activity (pull requests, branches, pipeline runs, releases, approvals) and tells you when something needs you: a small toast, a sound, and an inbox pane of unviewed records. Every event is also available to command hooks, a local WebSocket stream and the `herald` CLI, so you can automate on it.
+A tray app that watches your Azure DevOps activity (pull requests, branches, pipeline runs, releases, approvals) and Sentry issues, and tells you when something needs you: a small toast, a sound, and an inbox pane of unviewed records. Every event is also available to command hooks, a local WebSocket stream and the `herald` CLI, so you can automate on it.
 
 - Windows is the verified platform. macOS builds are published but not yet verified on a Mac; Linux is untested and not packaged.
-- The core (`herald-core`) is provider-neutral. Azure DevOps is the only provider built (`herald-provider-ado`); a connection block in the config picks the provider.
+- The core (`herald-core`) is provider-neutral. Azure DevOps (`herald-provider-ado`) and Sentry (`herald-provider-sentry`) are built; a connection block in the config picks the provider.
 - Read-only against the provider (GET only). No webhooks or service hooks; Herald polls.
 
 ## Install
@@ -96,7 +96,24 @@ organization = "my-org"
 projects = []               # empty = all projects in the organization
 ```
 
-You can add several connections (for example two organizations).
+You can add several connections (for example two organizations, or one Azure DevOps and one Sentry).
+
+For Sentry, use `provider = "sentry"`:
+
+```toml
+[[connections]]
+id = "errors"
+provider = "sentry"
+enabled = true
+auth = { method = "token" }
+organization = "my-org"                    # organization slug
+base_url = "https://sentry.io"             # default; self-hosted or regional, e.g. "https://de.sentry.io"
+projects = ["project-one", "project-two"]  # project slugs; empty = all projects you can see
+environments = ["production"]              # empty = all
+min_level = "error"                        # debug, info, warning, error (default) or fatal
+```
+
+`base_url` must be https (http only for localhost). The only auth method is `token`.
 
 ### 2. Create a PAT
 
@@ -113,12 +130,16 @@ A 403 on one source disables just that source (shown in the pane) until the conf
 
 ### 3. Store the PAT
 
+(For Sentry, create a user auth token instead, see below; storing it works the same way.)
+
 The PAT is kept in the OS keychain (service `herald`, user = connection id). It is never in the config, the environment, hook payloads, logs or web storage.
 
 - Pane: Connections view, masked entry, then Test.
 - CLI: `herald auth set --connection work` (prompts without echo), `herald auth test`, `herald auth clear`. `--connection` may be omitted when exactly one connection exists. `auth set` also tells a running app to pick up the new secret.
 
-Alternative: `auth = { method = "azcli" }` uses `az account get-access-token` from your Azure CLI login; no PAT is stored.
+Sentry: create a user auth token (Sentry > User settings > Auth tokens) with the scopes `org:read`, `project:read` and `event:read`. Organization tokens are not supported; Herald says so when it sees one. Store it like a PAT (`herald auth set --connection errors`, or the Connections view). The sign-in test also checks that the organization exists at `base_url`, so a wrong slug or region fails there.
+
+Alternative for Azure DevOps: `auth = { method = "azcli" }` uses `az account get-access-token` from your Azure CLI login; no PAT is stored.
 
 A 401 marks the connection invalid, raises one `auth.failed` alert and pauses that connection until you update the credentials (or 15 minutes pass). Missing credentials (no PAT stored, or an Azure CLI login that has lapsed so `az` asks you to run `az login`) raise one `auth.failed` alert with `data.reason = "missing"` per lapse and idle the connection; after signing in again choose **Poll now** from the tray.
 
@@ -136,7 +157,9 @@ Tracked, with the role you have on a PR:
 
 Precedence is author, reviewer, groupReviewer, commenter, mentioned. A groupReviewer becomes a reviewer once ADO adds you individually (it does when you vote). Group @mentions are not detected.
 
-Also tracked: branches you created (any name), pipeline runs for your PRs, your branches or requested by you, classic releases created from those runs or by you, and approvals waiting on you (classic, including group approvals, and YAML pipeline approvals).
+Sentry connections track issues: an `issue.new` when an issue is first seen in a watched project and environment at or above `min_level`, and an `issue.regressed` when Sentry marks a resolved issue as regressed. Herald only polls the Sentry API (no webhooks). The first sync seeds silently, so issues that already exist do not alert.
+
+Also tracked (Azure DevOps): branches you created (any name), pipeline runs for your PRs, your branches or requested by you, classic releases created from those runs or by you, and approvals waiting on you (classic, including group approvals, and YAML pipeline approvals).
 
 Notification levels decide what an event does. Each event gets one level when Herald detects it:
 
@@ -146,7 +169,7 @@ Notification levels decide what an event does. Each event gets one level when He
 | `pane` | pane, hooks and stream; no toast or sound, and it does not bump the tray or unviewed count |
 | `ignore` | stored in `herald.db` only (see `herald events`); no pane row, hook or stream delivery |
 
-Levels are set per category, the event type prefix: `pr`, `branch`, `run`, `release`, `deploy` and `approval`. The system types `auth.failed`, `source.disabled`, `catchup.summary` and `record.activated` are not configurable.
+Levels are set per category, the event type prefix: `pr`, `branch`, `run`, `release`, `deploy`, `approval` and `issue`. The system types `auth.failed`, `source.disabled`, `catchup.summary` and `record.activated` are not configurable.
 
 ```toml
 [notify]
@@ -230,11 +253,13 @@ Event types and default severity (severity drives the card colour and toast dura
 | `pr.vote.changed` -5, `pr.rereview.needed`, `approval.pending`, `pr.reviewer.added` for you or your group, `pr.mentioned`, `deploy.canceled`, `run.completed` canceled/partiallySucceeded, `source.disabled` | warn |
 | `pr.vote.changed` 5 or 10, `pr.completed`, `deploy.succeeded`, `run.completed` succeeded, `pr.policy.changed` to approved/succeeded, `pr.conflicts.cleared`, `approval.completed` approved | success |
 | everything else | info |
+| `issue.new`, `issue.regressed` with `issue.level` `fatal` | critical |
+| `issue.new`, `issue.regressed` with `issue.level` `error` | warn |
 | `catchup.summary` | highest severity among the summarised events |
 
-Other types: `pr.created`, `pr.published`, `pr.abandoned`, `pr.reactivated`, `pr.iteration.pushed`, `pr.reviewer.added`, `pr.reviewer.removed`, `pr.votes.reset`, `pr.comment.added`, `pr.comment.replied`, `pr.thread.status.changed`, `pr.autocomplete.set`, `pr.autocomplete.cancelled`, `branch.created`, `branch.pushed`, `branch.forcepushed`, `branch.deleted`, `release.created`, `deploy.started`, `approval.completed`, `record.activated` (fired when you click a pane record; never alerts or shows in the pane).
+Other types: `issue.new` and `issue.regressed` at any other level (info), `pr.created`, `pr.published`, `pr.abandoned`, `pr.reactivated`, `pr.iteration.pushed`, `pr.reviewer.added`, `pr.reviewer.removed`, `pr.votes.reset`, `pr.comment.added`, `pr.comment.replied`, `pr.thread.status.changed`, `pr.autocomplete.set`, `pr.autocomplete.cancelled`, `branch.created`, `branch.pushed`, `branch.forcepushed`, `branch.deleted`, `release.created`, `deploy.started`, `approval.completed`, `record.activated` (fired when you click a pane record; never alerts or shows in the pane).
 
-Types starting `run.`, `release.`, `deploy.`, `approval.`, plus `pr.policy.changed`, `pr.conflicts.*`, `pr.rereview.needed`, `catchup.summary`, `auth.failed` and `source.disabled`, have actor kind `system`.
+Types starting `run.`, `release.`, `deploy.`, `approval.`, plus `issue.new`, `issue.regressed`, `pr.policy.changed`, `pr.conflicts.*`, `pr.rereview.needed`, `catchup.summary`, `auth.failed` and `source.disabled`, have actor kind `system`.
 
 ## Config reference
 
@@ -242,11 +267,11 @@ All keys are snake_case TOML. Every section is optional; the defaults are below 
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `polling.fast_secs` | 60 | pipelines, releases, approvals |
+| `polling.fast_secs` | 60 | pipelines, releases, approvals, issues |
 | `polling.pr_secs` | 120 | pull requests and their threads |
 | `polling.slow_secs` | 600 | branches, discovery scan, identity and group refresh, local clone index |
 | `polling.max_lookback_days` | 14 | how far back the first sync and catch-up look |
-| `notify.<category>` | `"alert"` | level (`alert`, `pane` or `ignore`) for `pr`, `branch`, `run`, `release`, `deploy` or `approval` events |
+| `notify.<category>` | `"alert"` | level (`alert`, `pane` or `ignore`) for `pr`, `branch`, `run`, `release`, `deploy`, `approval` or `issue` events |
 | `notify.group.<category>` | the category's normal level | level for those events when they reached you only through a group |
 | `notify.rules[].on` | required | event type globs the rule applies to |
 | `notify.rules[].match` | `{}` | dotted event JSON paths to glob values, as in hooks; all must match |
@@ -290,11 +315,17 @@ Azure DevOps sources:
 | `pipelines` | fast (60 s) | `run.completed`, `run.stage.failed`, `approval.pending`, `approval.completed` |
 | `releases` | fast (60 s) | `release.created`, `deploy.started`, `deploy.succeeded`, `deploy.failed`, `deploy.canceled`, `approval.pending`, `approval.completed` |
 
+Sentry source:
+
+| Source | Default tier (interval) | Event types |
+| --- | --- | --- |
+| `issues` | fast (60 s) | `issue.new`, `issue.regressed` |
+
 A `poll now` still polls every source once. The PR sources share a short-lived thread cache (20 s), so setting `pr_threads` and `pr_reviews` at or near the 15 s minimum may reuse one fetch for both.
 
 `local.scan_roots` lets Herald map an event to your checkout: it reads each repo's git remotes (and worktrees) and fills `local.repoPath` (main clone) and `local.worktreePath` (a worktree on the PR source branch or the branch). The index rebuilds every `slow_secs`.
 
-`[[connections]]` keys: `id`, `provider`, `enabled` (default true), `auth.method` (`pat` or `azcli` for ado), `bots` (globs), `notify` (per-connection levels, see above), and provider keys: for ado `organization` (required) and `projects` (names; empty = all).
+`[[connections]]` keys: `id`, `provider`, `enabled` (default true), `auth.method` (`pat` or `azcli` for ado, `token` for sentry), `bots` (globs), `notify` (per-connection levels, see above), and provider keys: for ado `organization` (required) and `projects` (names; empty = all); for sentry `organization` (slug, required), `base_url` (default `https://sentry.io`), `projects` (slugs; empty = all), `environments` (empty = all) and `min_level` (default `error`).
 
 Globs (`bots`, hook `on` and `match`) are case-insensitive, with `\` literal (so `Build\*` works the same on every OS).
 
@@ -405,7 +436,7 @@ Every event is one JSON object with camelCase keys (hook stdin, the stream, `her
 | `alert`, `level` | bool, string | `level` is `alert`, `pane` or `ignore`; `alert` is true only for `alert` |
 | `viaGroup` | bool | the event reached you only through a group |
 | `title`, `subtitle`, `url`, `subjectKey` | strings | `subtitle` and `url` can be `null`; `subjectKey` groups events about one subject, e.g. `<connection>:pr:<repoId>:<prId>` |
-| `repo`, `pr`, `branch`, `run`, `deployment`, `comment`, `approval`, `local` | object or `null` | the refs below |
+| `repo`, `pr`, `branch`, `run`, `deployment`, `comment`, `approval`, `issue`, `local` | object or `null` | the refs below |
 | `data` | object or `null` | per-type keys below |
 
 ### Refs
@@ -419,6 +450,7 @@ Every event is one JSON object with camelCase keys (hook stdin, the stream, `her
 | `deployment` | `releaseId`, `releaseName`, `definition` (release definition name), `environment`, `deploymentId`, `status` (the last three are `null` when not known) |
 | `comment` | `threadId`, `commentId`, `excerpt` (at most 200 characters), `threadStatus` |
 | `approval` | `id`, `kind`, `stage`, `status` |
+| `issue` | `id`, `shortId`, `project` (project slug), `level`, `culprit` (can be `null`), `status`, `substatus` (can be `null`), `firstSeenUtc`, `lastSeenUtc` (RFC 3339 UTC), `count`, `userCount` (numbers) |
 | `local` | `repoPath`, `worktreePath` (either can be `null`); added by Herald when a local clone matches `repo` (see `local.scan_roots`), never by the provider |
 
 All ids are strings except `pr.id`.
@@ -433,6 +465,9 @@ All ids are strings except `pr.id`.
 | `approval.kind` | (ADO) `ado-classic` (release approval; `approval.stage` is the environment name, `id` is numeric) and `ado-yaml` (YAML pipeline approval; `approval.stage` is the pipeline name, `id` is a GUID) |
 | `approval.status` | (ADO) `pending` (only on `approval.pending`), `approved`, `rejected`, `canceled`, `skipped`, `timedOut`; any other final status the provider reports is passed through unchanged on `approval.completed` |
 | `deployment.status` | (ADO) `inProgress`, `succeeded`, `failed`, `partiallySucceeded`, `canceled`; `null` on `release.created` and on approvals |
+| `issue.level` | `debug`, `info`, `warning`, `error`, `fatal`; as Sentry reports it |
+| `issue.status` | as Sentry reports it, for example `unresolved`; open-ended |
+| `issue.substatus` | as Sentry reports it, for example `new` or `regressed`; open-ended; `null` when Sentry gives none |
 | `comment.threadStatus` | (ADO) the thread status as the provider reports it, for example `active`, `fixed`, `wontFix`, `closed`, `byDesign`, `pending`; open-ended; empty when the thread has none |
 | `data.state`, `data.previousState` (`pr.policy.changed`) | (ADO) lowercase provider states, except `notSet` and `notApplicable` in camelCase; `partiallySucceeded` is mapped to `failed`; an empty state becomes `broken` for a policy evaluation and `notSet` for a status post. Terminal states, which always emit: `approved`, `succeeded`, `rejected`, `failed`, `broken`, `error`. Bad: `rejected`, `failed`, `broken`, `error`. Pending: `running`, `queued`, `pending`. Any other value is passed through; it can be a `previousState` but is never a `state` |
 
@@ -457,6 +492,15 @@ Herald fetches votes, pushes and reviewer changes only for PRs where you are aut
 | `pr.comment.added`, `pr.comment.replied` | `comment` | none | A text comment: `added` is the first comment of a thread, `replied` any later one. All threads on own PRs; on other PRs only threads you are in (found on the slow tier). Your own comments are emitted too (actor kind `me`) |
 | `pr.mentioned` | `comment` for a comment mention; none for a description mention | none | You are @mentioned directly by someone else, in a comment or a description. Group mentions are not detected. `pr.role` is `mentioned` unless you have another role |
 | `pr.thread.status.changed` | `comment` (`commentId` and `excerpt` empty) | `status`, `previousStatus` (strings, the thread status values above) | The thread status changed. `inferred`; the actor is guessed from the comments and can be a human named `Unknown` |
+
+### Issues
+
+`issue.*` events come from Sentry connections, carry the `issue` ref (`repo` is not set; the pane shows `issue.project` instead) and have no `data`. Actor kind is `system`. Only issues in the watched projects and environments, at or above `min_level`, are considered. `subtitle` is the culprit and `url` is the issue permalink.
+
+| Type | Emitted when |
+| --- | --- |
+| `issue.new` | An unresolved issue was first seen since the previous poll (with a 10 minute overlap for Sentry ingestion lag; after downtime, since the last watermark, at most `max_lookback_days`). Id `<connection>:issue:<issueId>:new`, `occurredUtc` is when Sentry first saw it |
+| `issue.regressed` | Sentry reports a previously resolved issue as regressed. Herald notices it by diffing the set of regressed issues, so `inferred` is true and `occurredUtc` is the detection time. Id `<connection>:issue:<issueId>:regressed:<detection time>`, so an issue that regresses again after being resolved emits again |
 
 ### Branches
 
@@ -488,9 +532,9 @@ Actor kind is `system` (display name `Herald`), except `record.activated`. These
 | Type | `data` | Emitted when |
 | --- | --- | --- |
 | `auth.failed` | `reason`: `unauthorized` (the provider rejected the credentials) or `missing` (no secret stored, or the Azure CLI login lapsed) | Once per lapse, on the first failure |
-| `source.disabled` | `source` (the polling source: `pr_lifecycle`, `pr_discovery`, `pr_reviews`, `pr_threads`, `pr_policies`, `branches`, `pipelines`, `releases`), `reason` (provider message) | A source was refused access (forbidden) and is switched off |
+| `source.disabled` | `source` (the polling source: `pr_lifecycle`, `pr_discovery`, `pr_reviews`, `pr_threads`, `pr_policies`, `branches`, `pipelines`, `releases`, `issues`), `reason` (provider message) | A source was refused access (forbidden) and is switched off |
 | `catchup.summary` | `counts` (object, event type to count), `total` (number), `sinceUtc` (RFC 3339), `top` (ids of up to 5 events with severity warn or higher, most severe first) | End of a catch-up; counts only alert-level events. `severity` is the highest among them. Subject key is `app` |
-| `record.activated` | `originalId`, `originalType` | You opened a pane record. Copies `url`, `title`, `repo`, `pr`, `branch`, `run`, `deployment`, `local` and `test` from the original; actor kind `me`; level `pane` and never shown in the pane. Use it to run an `open-url` hook |
+| `record.activated` | `originalId`, `originalType` | You opened a pane record. Copies `url`, `title`, `repo`, `pr`, `branch`, `run`, `deployment`, `local`, `test` and `issue` from the original; actor kind `me`; level `pane` and never shown in the pane. Use it to run an `open-url` hook |
 
 ### Testing a rule
 
@@ -504,6 +548,7 @@ With the first and fourth example rules from the level rules (and `pr = "ignore"
 herald emit-test pr.reviewer.added --pr-id 42 --title "Added as reviewer" --set data.isMe=true
 herald emit-test pr.reviewer.added --pr-id 42 --title "Someone else" --set data.isMe=false
 herald emit-test pr.policy.changed --pr-id 42 --set data.state=failed --set data.previousState=queued
+herald emit-test issue.new --title "Checkout fails" --set issue.level=fatal   # critical severity
 herald events --since 5m
 ```
 
@@ -575,7 +620,7 @@ All provider-specific code lives outside `herald-core`.
 
 1. Create a crate that depends on `herald-core` and implements `ProviderFactory` (kind, secret label, config validation, `connect`, `parse_remote` for git remotes), `Connection` (identity, server time, `sources()`, `credentials_changed`) and one or more `Source`s (a tier: Fast, Pr or Slow, and `poll` returning events). Follow the rules in `herald_core::provider`: use the connection's server time for windows and watermarks, set `catch_up` and `connection` on every event, leave severity, alert and `local` to the core, and use stable event ids that start with the connection id.
 2. Register the factory where the registry is built, in the app (`app/src-tauri`) and the CLI (`crates/cli`): `ProviderRegistry::new(vec![Arc::new(MyFactory), ...])`.
-3. Use `herald_core::testing::FakeProvider` as the model for tests.
+3. Use `herald_core::testing::FakeProvider` as the model for tests. `herald-provider-sentry` is a second, small example (one source).
 
 A GitHub provider is a non-goal for now.
 
@@ -585,6 +630,7 @@ Layout:
 
 - `crates/core` (`herald-core`): events, config, store, engine, scheduler, bus, hooks, stream. No provider dependency.
 - `crates/provider-ado` (`herald-provider-ado`): Azure DevOps provider.
+- `crates/provider-sentry` (`herald-provider-sentry`): Sentry provider.
 - `crates/cli` (`herald-cli`, binary `herald`).
 - `app/`: React + TypeScript (Vite) frontend; `app/src-tauri` (`herald-app`): tray, toast and pane windows, alerts, sound.
 

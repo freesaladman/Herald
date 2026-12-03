@@ -747,7 +747,8 @@ releases = 15
             }
         }
         let cfg = Config::from_toml_str(&out.join("\n")).expect("examples valid");
-        assert_eq!(cfg.connections.len(), 1);
+        assert_eq!(cfg.connections.len(), 2);
+        assert!(cfg.connections[1].settings.contains_key("organization"));
         assert_eq!(cfg.hooks.len(), 2);
         assert_eq!(cfg.notify.levels["pr"], "pane");
         assert_eq!(cfg.notify.group["approval"], "ignore");

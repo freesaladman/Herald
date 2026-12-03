@@ -2270,6 +2270,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "herald-provider-sentry"
+version = "0.1.4"
+dependencies = [
+ "chrono",
+ "futures-util",
+ "herald-core",
+ "percent-encoding",
+ "pretty_assertions",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+ "wiremock",
+]
+
+[[package]]
 name = "hermit-abi"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

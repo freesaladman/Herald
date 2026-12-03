@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 herald-core = { path = "../core" }
 herald-provider-ado = { path = "../provider-ado" }
+herald-provider-sentry = { path = "../provider-sentry" }
 clap = { workspace = true }
 tokio = { workspace = true }
 tokio-tungstenite = { workspace = true }

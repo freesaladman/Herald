@@ -5,9 +5,10 @@ Desktop watcher (Tauri 2 + React) and CLI that polls a provider (Azure DevOps fi
 ## Layout
 - `crates/core` (`herald-core`): events, config, store, engine, scheduler, bus, hooks, stream. Must NOT depend on any provider crate and has no provider-specific names or URLs in code (exception: the commented example connection in `assets/config.default.toml`, doc comments).
 - `crates/provider-ado` (`herald-provider-ado`): Azure DevOps provider; depends on core.
-- `crates/cli` (`herald-cli`, bin `herald`): depends on core + provider-ado.
-- `app/` (Vite + React + TS, npm); `app/src-tauri` (`herald-app`, lib `herald_app_lib`): tray, toast and pane windows, alerts, sound; depends on core + provider-ado.
-- Registry is built only in app and CLI: `ProviderRegistry::new(vec![Arc::new(herald_provider_ado::AdoProviderFactory)])`.
+- `crates/provider-sentry` (`herald-provider-sentry`): Sentry provider; depends on core.
+- `crates/cli` (`herald-cli`, bin `herald`): depends on core + provider-ado + provider-sentry.
+- `app/` (Vite + React + TS, npm); `app/src-tauri` (`herald-app`, lib `herald_app_lib`): tray, toast and pane windows, alerts, sound; depends on core + provider-ado + provider-sentry.
+- Registry is built only in app and CLI: `ProviderRegistry::new(vec![Arc::new(herald_provider_ado::AdoProviderFactory), Arc::new(herald_provider_sentry::SentryProviderFactory)])`.
 
 ## Rules
 - Rust edition 2024; `cargo fmt`; clippy clean with `-D warnings`.

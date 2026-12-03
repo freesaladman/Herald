@@ -16,6 +16,7 @@ use herald_core::provider::ProviderRegistry;
 use herald_core::secrets::{KeyringSecretStore, SecretStore};
 use herald_core::store::{SqliteStore, Store};
 use herald_provider_ado::AdoProviderFactory;
+use herald_provider_sentry::SentryProviderFactory;
 use serde_json::{Map, Value, json};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -640,7 +641,10 @@ fn config_path(paths: &Paths) -> PathBuf {
 }
 
 fn registry() -> ProviderRegistry {
-    ProviderRegistry::new(vec![Arc::new(AdoProviderFactory)])
+    ProviderRegistry::new(vec![
+        Arc::new(AdoProviderFactory),
+        Arc::new(SentryProviderFactory),
+    ])
 }
 
 fn load_config(paths: &Paths, registry: &ProviderRegistry) -> Result<Config> {

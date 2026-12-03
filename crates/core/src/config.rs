@@ -558,6 +558,14 @@ fn shell_executed_env(name: &str) -> bool {
         .contains(&upper.as_str())
 }
 
+fn category_list() -> String {
+    let keys: Vec<&str> = Category::ALL.iter().map(|c| c.key()).collect();
+    match keys.split_last() {
+        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+
 fn check_notify(errs: &mut Vec<ConfigError>, path: &str, notify: &NotifyConfig) {
     let maps = [
         (path.to_string(), &notify.levels),
@@ -569,9 +577,7 @@ fn check_notify(errs: &mut Vec<ConfigError>, path: &str, notify: &NotifyConfig) 
             if Category::from_key(key).is_none() {
                 errs.push(ConfigError::new(
                     at,
-                    format!(
-                        "unknown category '{key}' (expected pr, branch, run, release, deploy or approval)"
-                    ),
+                    format!("unknown category '{key}' (expected {})", category_list()),
                 ));
             } else if Level::parse(value).is_none() {
                 errs.push(ConfigError::new(
@@ -838,7 +844,7 @@ notify = { bogus = "alert", pr = "loud", group = { bogus = "pane", deploy = "lou
             .collect();
         let unknown = |k: &str| {
             format!(
-                "unknown category '{k}' (expected pr, branch, run, release, deploy or approval)"
+                "unknown category '{k}' (expected pr, branch, run, release, deploy, approval or issue)"
             )
         };
         let bad = |v: &str| format!("'{v}' must be alert, pane or ignore");

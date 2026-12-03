@@ -10,7 +10,7 @@ import {
   type UiState,
 } from "../api";
 import { Pane } from "./Pane";
-import { relativeTime } from "./RecordRow";
+import { relativeTime, subtitleParts } from "./RecordRow";
 
 function makeEvent(
   id: string,
@@ -170,6 +170,36 @@ describe("Pane", () => {
     );
   });
 
+  it("words token banners from the connection secret label", async () => {
+    setup(
+      [],
+      makeUi({
+        connections: [
+          makeConnection({ id: "a", authState: "missing", secretLabel: "Auth token" }),
+          makeConnection({ id: "b", authState: "invalid", secretLabel: "Auth token" }),
+        ],
+      }),
+    );
+    render(<Pane />);
+    expect(await screen.findByText("Add an auth token for a")).toBeInTheDocument();
+    expect(screen.getByText("Auth token for b was rejected")).toBeInTheDocument();
+  });
+
+  it("falls back to credential when the secret label is empty", async () => {
+    setup(
+      [],
+      makeUi({
+        connections: [
+          makeConnection({ id: "a", authState: "missing", secretLabel: "" }),
+          makeConnection({ id: "b", authState: "invalid", secretLabel: " " }),
+        ],
+      }),
+    );
+    render(<Pane />);
+    expect(await screen.findByText("Add a credential for a")).toBeInTheDocument();
+    expect(screen.getByText("Credential for b was rejected")).toBeInTheDocument();
+  });
+
   it("words auth banners for Azure CLI sign-in", async () => {
     setup(
       [],
@@ -199,8 +229,8 @@ describe("Pane", () => {
       }),
     );
     const { unmount } = render(<Pane />);
-    expect(await screen.findByText("Add a PAT for a")).toBeInTheDocument();
-    expect(screen.getByText("PAT for b was rejected")).toBeInTheDocument();
+    expect(await screen.findByText("Add a personal access token for a")).toBeInTheDocument();
+    expect(screen.getByText("Personal access token for b was rejected")).toBeInTheDocument();
     expect(screen.getByText(/1 config error.*bad glob/)).toBeInTheDocument();
     unmount();
 
@@ -251,5 +281,30 @@ describe("relativeTime", () => {
     expect(relativeTime(new Date(2026, 5, 10, 9).toISOString(), now)).toBe(
       "5d",
     );
+  });
+});
+
+describe("subtitleParts", () => {
+  it("shows project slug and short id for issue events", () => {
+    const at = "2026-06-15T11:00:00Z";
+    const now = Date.parse(at);
+    const issue = {
+      id: "1",
+      shortId: "PROJECT-ONE-4",
+      project: "project-one",
+      level: "error",
+      culprit: null,
+      status: "unresolved",
+      substatus: null,
+      firstSeenUtc: at,
+      lastSeenUtc: at,
+      count: 1,
+      userCount: 1,
+    };
+    const event = { ...makeEvent("i", "Boom", at), issue };
+    expect(subtitleParts(event, now).slice(0, 2)).toEqual([
+      "project-one",
+      "PROJECT-ONE-4",
+    ]);
   });
 });

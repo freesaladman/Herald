@@ -38,6 +38,8 @@ pub struct Event {
     pub deployment: Option<DeploymentRef>,
     pub comment: Option<CommentRef>,
     pub approval: Option<ApprovalRef>,
+    #[serde(default)]
+    pub issue: Option<IssueRef>,
     pub local: Option<LocalPaths>,
     /// Provider extras plus the pinned per-type keys; `Null` when none.
     #[serde(default)]
@@ -89,6 +91,7 @@ impl Event {
             deployment: None,
             comment: None,
             approval: None,
+            issue: None,
             local: None,
             data: serde_json::Value::Null,
             seq: None,
@@ -159,16 +162,18 @@ pub enum Category {
     Release,
     Deploy,
     Approval,
+    Issue,
 }
 
 impl Category {
-    pub const ALL: [Category; 6] = [
+    pub const ALL: [Category; 7] = [
         Category::Pr,
         Category::Branch,
         Category::Run,
         Category::Release,
         Category::Deploy,
         Category::Approval,
+        Category::Issue,
     ];
 
     pub fn key(self) -> &'static str {
@@ -179,6 +184,7 @@ impl Category {
             Category::Release => "release",
             Category::Deploy => "deploy",
             Category::Approval => "approval",
+            Category::Issue => "issue",
         }
     }
 
@@ -295,6 +301,25 @@ pub struct CommentRef {
     pub thread_status: String,
 }
 
+/// An issue in an error tracker.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct IssueRef {
+    pub id: String,
+    pub short_id: String,
+    /// Project slug.
+    pub project: String,
+    /// debug, info, warning, error or fatal.
+    pub level: String,
+    pub culprit: Option<String>,
+    pub status: String,
+    pub substatus: Option<String>,
+    pub first_seen_utc: DateTime<Utc>,
+    pub last_seen_utc: DateTime<Utc>,
+    pub count: u64,
+    pub user_count: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovalRef {
@@ -346,6 +371,8 @@ pub mod event_types {
     pub const DEPLOY_CANCELED: &str = "deploy.canceled";
     pub const APPROVAL_PENDING: &str = "approval.pending";
     pub const APPROVAL_COMPLETED: &str = "approval.completed";
+    pub const ISSUE_NEW: &str = "issue.new";
+    pub const ISSUE_REGRESSED: &str = "issue.regressed";
     pub const CATCHUP_SUMMARY: &str = "catchup.summary";
     pub const AUTH_FAILED: &str = "auth.failed";
     pub const SOURCE_DISABLED: &str = "source.disabled";
@@ -353,12 +380,15 @@ pub mod event_types {
 
     /// True for system-originated types (the classifier forces actor kind System):
     /// run.*, release.*, deploy.*, approval.*, pr.policy.changed, pr.conflicts.*,
-    /// pr.rereview.needed, catchup.summary, auth.failed, source.disabled.
+    /// pr.rereview.needed, issue.new, issue.regressed, catchup.summary, auth.failed,
+    /// source.disabled. Issue types are listed exactly: future ones may have human actors.
     pub fn is_system_type(t: &str) -> bool {
         const PREFIXES: [&str; 5] = ["run.", "release.", "deploy.", "approval.", "pr.conflicts."];
-        const EXACT: [&str; 5] = [
+        const EXACT: [&str; 7] = [
             PR_POLICY_CHANGED,
             PR_REREVIEW_NEEDED,
+            ISSUE_NEW,
+            ISSUE_REGRESSED,
             CATCHUP_SUMMARY,
             AUTH_FAILED,
             SOURCE_DISABLED,
@@ -384,6 +414,9 @@ pub mod subject {
     }
     pub fn approval(c: &str, kind: &str, id: &str) -> String {
         format!("{c}:approval:{kind}:{id}")
+    }
+    pub fn issue(c: &str, issue_id: &str) -> String {
+        format!("{c}:issue:{issue_id}")
     }
     pub fn connection(c: &str) -> String {
         format!("{c}:connection")
@@ -511,6 +544,12 @@ pub mod ids {
     ) -> String {
         format!("{c}:release:{release_id}:env:{environment_id}:deploy:{deployment_id}:{status}")
     }
+    pub fn issue_new(c: &str, issue_id: &str) -> String {
+        format!("{c}:issue:{issue_id}:new")
+    }
+    pub fn issue_regressed(c: &str, issue_id: &str, at: DateTime<Utc>) -> String {
+        format!("{c}:issue:{issue_id}:regressed:{}", iso(at))
+    }
     pub fn approval(c: &str, kind: &str, approval_id: &str, status: &str) -> String {
         format!("{c}:approval:{kind}:{approval_id}:{status}")
     }
@@ -636,6 +675,53 @@ mod tests {
     }
 
     #[test]
+    fn issue_ref_round_trips_with_camel_case_keys() {
+        let at = Utc.with_ymd_and_hms(2026, 11, 20, 17, 52, 29).unwrap();
+        let mut e = full_event();
+        e.issue = Some(IssueRef {
+            id: "11".into(),
+            short_id: "PROJECT-ONE-A".into(),
+            project: "project-one".into(),
+            level: "error".into(),
+            culprit: Some("app.main".into()),
+            status: "unresolved".into(),
+            substatus: Some("new".into()),
+            first_seen_utc: at,
+            last_seen_utc: at,
+            count: 5,
+            user_count: 2,
+        });
+        let v = serde_json::to_value(&e).unwrap();
+        assert_eq!(v["issue"]["shortId"], "PROJECT-ONE-A");
+        assert_eq!(v["issue"]["firstSeenUtc"], "2026-11-20T17:52:29Z");
+        assert_eq!(v["issue"]["userCount"], 2);
+        let back: Event = serde_json::from_value(v).unwrap();
+        assert_eq!(back, e);
+    }
+
+    #[test]
+    fn partial_issue_and_missing_issue_key_deserialize() {
+        let mut v = serde_json::to_value(full_event()).unwrap();
+        v.as_object_mut().unwrap().remove("issue");
+        let old: Event = serde_json::from_value(v.clone()).unwrap();
+        assert_eq!(old.issue, None);
+
+        v["issue"] = serde_json::json!({ "level": "fatal" });
+        let partial: Event = serde_json::from_value(v).unwrap();
+        let issue = partial.issue.unwrap();
+        assert_eq!(issue.level, "fatal");
+        assert_eq!(issue.id, "");
+        assert_eq!(issue.count, 0);
+    }
+
+    #[test]
+    fn issue_subject_and_category_keys() {
+        assert_eq!(subject::issue("c", "77"), "c:issue:77");
+        assert_eq!(Category::Issue.key(), "issue");
+        assert_eq!(Category::from_key("issue"), Some(Category::Issue));
+    }
+
+    #[test]
     fn level_and_via_group_round_trip_and_default() {
         let mut e = full_event();
         e.level = Level::Pane;
@@ -699,6 +785,8 @@ mod tests {
             ("release.created", Some(Category::Release)),
             ("deploy.failed", Some(Category::Deploy)),
             ("approval.pending", Some(Category::Approval)),
+            ("issue.new", Some(Category::Issue)),
+            ("issue.regressed", Some(Category::Issue)),
             ("auth.failed", None),
             ("source.disabled", None),
             ("catchup.summary", None),
@@ -867,6 +955,16 @@ mod tests {
                 "c:approval:ado-yaml:a1:pending".into(),
             ),
             (
+                "issue_new",
+                ids::issue_new("c", "77"),
+                "c:issue:77:new".into(),
+            ),
+            (
+                "issue_regressed",
+                ids::issue_regressed("c", "77", at),
+                "c:issue:77:regressed:2026-11-20T17:52:29.007Z".into(),
+            ),
+            (
                 "auth_failed",
                 ids::auth_failed("c", at),
                 format!("c:auth:failed:{ms}"),
@@ -906,6 +1004,8 @@ mod tests {
             PR_CONFLICTS_DETECTED,
             PR_CONFLICTS_CLEARED,
             PR_REREVIEW_NEEDED,
+            ISSUE_NEW,
+            ISSUE_REGRESSED,
             CATCHUP_SUMMARY,
             AUTH_FAILED,
             SOURCE_DISABLED,

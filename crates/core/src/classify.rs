@@ -169,6 +169,11 @@ fn severity(e: &Event) -> Severity {
         | t::PR_MENTIONED
         | t::DEPLOY_CANCELED
         | t::SOURCE_DISABLED => Warn,
+        t::ISSUE_NEW | t::ISSUE_REGRESSED => match e.issue.as_ref().map(|i| i.level.as_str()) {
+            Some("fatal") => Critical,
+            Some("error") => Warn,
+            _ => Info,
+        },
         t::PR_REVIEWER_ADDED if flag("isMe") || flag("isMyGroup") => Warn,
         t::PR_COMPLETED | t::DEPLOY_SUCCEEDED | t::PR_CONFLICTS_CLEARED => Success,
         t::APPROVAL_COMPLETED if e.approval.as_ref().is_some_and(|a| a.status == "approved") => {
@@ -181,7 +186,9 @@ fn severity(e: &Event) -> Severity {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::event::{ApprovalRef, ConnectionRef, DeploymentRef, PrRef, PrRole, RunRef};
+    use crate::event::{
+        ApprovalRef, ConnectionRef, DeploymentRef, IssueRef, PrRef, PrRole, RunRef,
+    };
     use chrono::{DateTime, Utc};
     use serde_json::json;
 
@@ -307,6 +314,13 @@ provider = \"fake\"
             kind: "k".into(),
             stage: "s".into(),
             status: status.into(),
+        }
+    }
+
+    fn issue_ref(level: &str) -> IssueRef {
+        IssueRef {
+            level: level.into(),
+            ..IssueRef::default()
         }
     }
 
@@ -466,6 +480,25 @@ provider = \"fake\"
                 |_| {},
                 Severity::Warn,
             ),
+            (
+                "issue new fatal",
+                t::ISSUE_NEW,
+                |e| e.issue = Some(issue_ref("fatal")),
+                Severity::Critical,
+            ),
+            (
+                "issue regressed error",
+                t::ISSUE_REGRESSED,
+                |e| e.issue = Some(issue_ref("error")),
+                Severity::Warn,
+            ),
+            (
+                "issue new warning",
+                t::ISSUE_NEW,
+                |e| e.issue = Some(issue_ref("warning")),
+                Severity::Info,
+            ),
+            ("issue new no ref", t::ISSUE_NEW, |_| {}, Severity::Info),
             (
                 "approval pending",
                 t::APPROVAL_PENDING,
@@ -627,9 +660,11 @@ provider = \"fake\"
 
     #[test]
     fn system_types_ignore_notify() {
-        let all = ["pr", "branch", "run", "release", "deploy", "approval"]
-            .map(|k| format!("{k} = \"ignore\""))
-            .join("\n");
+        let all = [
+            "pr", "branch", "run", "release", "deploy", "approval", "issue",
+        ]
+        .map(|k| format!("{k} = \"ignore\""))
+        .join("\n");
         let c = classifier(&format!("[notify]\n{all}\n"));
         for ty in [t::AUTH_FAILED, t::SOURCE_DISABLED, t::CATCHUP_SUMMARY] {
             assert_eq!(
@@ -651,6 +686,7 @@ run = \"ignore\"
 release = \"ignore\"
 deploy = \"ignore\"
 approval = \"ignore\"
+issue = \"ignore\"
 ";
 
     const ACCEPTANCE_RULES: &str = r#"

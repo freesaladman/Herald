@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["app/src-tauri", "crates/cli", "crates/core", "crates/provider-ado"]
+members = ["app/src-tauri", "crates/cli", "crates/core", "crates/provider-ado", "crates/provider-sentry"]
 
 [workspace.package]
 edition = "2024"

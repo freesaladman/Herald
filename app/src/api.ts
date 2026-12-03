@@ -78,6 +78,20 @@ export interface LocalPaths {
   worktreePath?: string | null;
 }
 
+export interface IssueRef {
+  id: string;
+  shortId: string;
+  project: string;
+  level: string;
+  culprit: string | null;
+  status: string;
+  substatus: string | null;
+  firstSeenUtc: string;
+  lastSeenUtc: string;
+  count: number;
+  userCount: number;
+}
+
 export interface Event {
   id: string;
   type: string;
@@ -103,6 +117,7 @@ export interface Event {
   deployment?: DeploymentRef | null;
   comment?: CommentRef | null;
   approval?: ApprovalRef | null;
+  issue?: IssueRef | null;
   local?: LocalPaths | null;
   data?: unknown;
 }

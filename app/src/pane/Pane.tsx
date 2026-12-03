@@ -24,6 +24,20 @@ const banner: CSSProperties = {
   background: "var(--hover)",
 };
 
+function lowerFirst(label: string): string {
+  return label.charAt(0).toLowerCase() + label.slice(1);
+}
+
+function capitalize(label: string): string {
+  label = label.trim() || "credential";
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+function withArticle(label: string): string {
+  const l = lowerFirst(label.trim() || "credential");
+  return `${/^[aeiou]/.test(l) ? "an" : "a"} ${l}`;
+}
+
 function errorMessage(e: unknown): string {
   return e instanceof ApiError ? e.message : String(e);
 }
@@ -88,14 +102,14 @@ function Banners({
             >
               {c.authMethod === "azcli"
                 ? `Sign in to the Azure CLI (az login) for ${c.id}, then choose Poll now`
-                : `Add a PAT for ${c.id}`}
+                : `Add ${withArticle(c.secretLabel)} for ${c.id}`}
             </button>
           )}
           {c.authState === "invalid" && (
             <div style={{ ...banner, color: "var(--sev-critical)" }}>
               {c.authMethod === "azcli"
                 ? `Sign-in for ${c.id} was rejected`
-                : `PAT for ${c.id} was rejected`}
+                : `${capitalize(c.secretLabel)} for ${c.id} was rejected`}
             </div>
           )}
           {c.disabledSources.length > 0 && (

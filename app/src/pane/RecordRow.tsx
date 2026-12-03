@@ -28,9 +28,11 @@ export function subtitleParts(event: Event, now?: number): string[] {
       ? event.branch.shortName
       : event.run
         ? event.run.definition
-        : "";
+        : event.issue
+          ? event.issue.shortId
+          : "";
   return [
-    event.repo?.name ?? "",
+    event.repo?.name ?? event.issue?.project ?? "",
     subject,
     event.actor.displayName,
     relativeTime(event.occurredUtc, now),

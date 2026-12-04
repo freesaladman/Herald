@@ -10,7 +10,7 @@ function conn(over: Partial<ConnectionStatus> = {}): ConnectionStatus {
     id: "conn-a",
     provider: "ado",
     authMethod: "pat",
-    authState: "ok",
+    authState: "missing",
     identity: null,
     secretLabel: "Personal access token",
     disabledSources: [],
@@ -121,6 +121,19 @@ describe("Connections", () => {
     expect(screen.getByText("Uses your az login; no PAT needed")).toBeTruthy();
     expect(screen.queryByLabelText("Personal access token")).toBeNull();
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  });
+
+  it("hides a working secret behind Replace until asked", async () => {
+    setup(() => null, conn({ authState: "ok" }));
+    expect(screen.queryByLabelText("Personal access token")).toBeNull();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Replace personal access token" }),
+    );
+    await userEvent.type(screen.getByLabelText("Personal access token"), "new");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(screen.queryByLabelText("Personal access token")).toBeNull();
   });
 
   it("disables Save when the keychain is unavailable", () => {

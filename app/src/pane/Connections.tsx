@@ -78,6 +78,7 @@ function ConnectionCard({
   const [secret, setSecretValue] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [replacing, setReplacing] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -100,7 +101,9 @@ function ConnectionCard({
       await setSecret(c.id, value);
       return "Saved";
     }).then((ok) => {
-      if (ok) setSecretValue((cur) => (cur === value ? "" : cur));
+      if (!ok) return;
+      setSecretValue((cur) => (cur === value ? "" : cur));
+      setReplacing(false);
     });
   };
 
@@ -125,6 +128,8 @@ function ConnectionCard({
   };
 
   const isAzcli = c.authMethod === "azcli";
+  // A working secret stays behind Replace so the card does not invite re-entry.
+  const showSecretForm = !isAzcli && (c.authState !== "ok" || replacing);
   const inputId = `secret-${c.id}`;
 
   return (
@@ -157,9 +162,8 @@ function ConnectionCard({
           Disabled sources: {c.disabledSources.join(", ")}
         </div>
       )}
-      {isAzcli ? (
-        <div style={note}>Uses your az login; no PAT needed</div>
-      ) : (
+      {isAzcli && <div style={note}>Uses your az login; no PAT needed</div>}
+      {showSecretForm && (
         <form onSubmit={save} style={{ display: "flex", gap: 6 }}>
           <label htmlFor={inputId} style={{ ...note, alignSelf: "center" }}>
             {c.secretLabel}
@@ -182,6 +186,15 @@ function ConnectionCard({
         <button type="button" className="btn btn-ghost" onClick={test}>
           Test connection
         </button>
+        {!isAzcli && !showSecretForm && (
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => setReplacing(true)}
+          >
+            Replace {c.secretLabel.toLowerCase()}
+          </button>
+        )}
         {!isAzcli && (
           <button type="button" className="btn btn-ghost" onClick={clear}>
             {confirmClear ? "Confirm clear" : "Clear"}

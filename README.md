@@ -450,7 +450,7 @@ Every event is one JSON object with camelCase keys (hook stdin, the stream, `her
 | `deployment` | `releaseId`, `releaseName`, `definition` (release definition name), `environment`, `deploymentId`, `status` (the last three are `null` when not known) |
 | `comment` | `threadId`, `commentId`, `excerpt` (at most 200 characters), `threadStatus` |
 | `approval` | `id`, `kind`, `stage`, `status` |
-| `issue` | `id`, `shortId`, `project` (project slug), `level`, `culprit` (can be `null`), `status`, `substatus` (can be `null`), `firstSeenUtc`, `lastSeenUtc` (RFC 3339 UTC), `count`, `userCount` (numbers) |
+| `issue` | `id`, `shortId`, `project` (project slug), `level`, `priority` (can be `null`), `culprit` (can be `null`), `status`, `substatus` (can be `null`), `firstSeenUtc`, `lastSeenUtc` (RFC 3339 UTC), `count`, `userCount` (numbers) |
 | `local` | `repoPath`, `worktreePath` (either can be `null`); added by Herald when a local clone matches `repo` (see `local.scan_roots`), never by the provider |
 
 All ids are strings except `pr.id`.
@@ -466,6 +466,7 @@ All ids are strings except `pr.id`.
 | `approval.status` | (ADO) `pending` (only on `approval.pending`), `approved`, `rejected`, `canceled`, `skipped`, `timedOut`; any other final status the provider reports is passed through unchanged on `approval.completed` |
 | `deployment.status` | (ADO) `inProgress`, `succeeded`, `failed`, `partiallySucceeded`, `canceled`; `null` on `release.created` and on approvals |
 | `issue.level` | `debug`, `info`, `warning`, `error`, `fatal`; as Sentry reports it |
+| `issue.priority` | `high`, `medium`, `low`; Sentry triage priority as it reports it; `null` when Sentry gives none. Use `match = { "issue.priority" = "high" }` to act on serious issues only |
 | `issue.status` | as Sentry reports it, for example `unresolved`; open-ended |
 | `issue.substatus` | as Sentry reports it, for example `new` or `regressed`; open-ended; `null` when Sentry gives none |
 | `comment.threadStatus` | (ADO) the thread status as the provider reports it, for example `active`, `fixed`, `wontFix`, `closed`, `byDesign`, `pending`; open-ended; empty when the thread has none |

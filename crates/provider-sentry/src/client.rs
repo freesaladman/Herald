@@ -99,6 +99,8 @@ pub struct Issue {
     #[serde(default)]
     pub level: String,
     #[serde(default)]
+    pub priority: Option<String>,
+    #[serde(default)]
     pub status: String,
     #[serde(default)]
     pub substatus: Option<String>,
@@ -542,6 +544,7 @@ mod tests {
             "culprit": "app.main",
             "permalink": format!("https://sentry.example.com/organizations/contoso/issues/{id}/"),
             "level": "error",
+            "priority": "high",
             "status": "unresolved",
             "substatus": "new",
             "firstSeen": "2026-12-03T09:00:00.000000Z",
@@ -855,7 +858,7 @@ mod tests {
         b["count"] = json!(7);
         let mut c = issue_json("3");
         let o = c.as_object_mut().unwrap();
-        for k in ["firstSeen", "count", "userCount", "culprit"] {
+        for k in ["firstSeen", "count", "userCount", "culprit", "priority"] {
             o.remove(k);
         }
         mount_issues(
@@ -869,6 +872,8 @@ mod tests {
         };
         assert_eq!((a.count, a.user_count), (Some(42), Some(3)));
         assert_eq!(b.count, Some(7));
+        assert_eq!(a.priority.as_deref(), Some("high"));
+        assert_eq!(c.priority, None);
         assert_eq!(a.first_seen, Some(at(9, 0) - chrono::Duration::seconds(5)));
         assert_eq!(
             (c.first_seen, c.count, c.user_count, c.culprit.as_deref()),

@@ -293,6 +293,7 @@ describe("subtitleParts", () => {
       shortId: "PROJECT-ONE-4",
       project: "project-one",
       level: "error",
+      priority: null,
       culprit: null,
       status: "unresolved",
       substatus: null,

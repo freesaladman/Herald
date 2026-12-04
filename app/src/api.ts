@@ -83,6 +83,7 @@ export interface IssueRef {
   shortId: string;
   project: string;
   level: string;
+  priority: string | null;
   culprit: string | null;
   status: string;
   substatus: string | null;

@@ -311,6 +311,8 @@ pub struct IssueRef {
     pub project: String,
     /// debug, info, warning, error or fatal.
     pub level: String,
+    /// Triage priority from the tracker (Sentry: high, medium or low), when it reports one.
+    pub priority: Option<String>,
     pub culprit: Option<String>,
     pub status: String,
     pub substatus: Option<String>,
@@ -683,6 +685,7 @@ mod tests {
             short_id: "PROJECT-ONE-A".into(),
             project: "project-one".into(),
             level: "error".into(),
+            priority: Some("high".into()),
             culprit: Some("app.main".into()),
             status: "unresolved".into(),
             substatus: Some("new".into()),
@@ -695,6 +698,7 @@ mod tests {
         assert_eq!(v["issue"]["shortId"], "PROJECT-ONE-A");
         assert_eq!(v["issue"]["firstSeenUtc"], "2026-11-20T17:52:29Z");
         assert_eq!(v["issue"]["userCount"], 2);
+        assert_eq!(v["issue"]["priority"], "high");
         let back: Event = serde_json::from_value(v).unwrap();
         assert_eq!(back, e);
     }

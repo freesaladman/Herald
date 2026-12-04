@@ -112,6 +112,7 @@ impl IssuesSource {
             short_id: issue.short_id.clone(),
             project: issue.project.slug.clone(),
             level: issue.level.clone(),
+            priority: issue.priority.clone(),
             culprit: issue.culprit.clone(),
             status: issue.status.clone(),
             substatus: issue.substatus.clone(),
@@ -336,6 +337,7 @@ mod tests {
             "culprit": "app.main",
             "permalink": format!("https://sentry.example.com/organizations/contoso/issues/{id}/"),
             "level": level,
+            "priority": "medium",
             "status": "unresolved",
             "substatus": sub,
             "firstSeen": first.to_rfc3339(),
@@ -440,6 +442,7 @@ mod tests {
         let i = e.issue.as_ref().unwrap();
         assert_eq!((i.count, i.user_count), (42, 3));
         assert_eq!(i.project, "project-one");
+        assert_eq!(i.priority.as_deref(), Some("medium"));
         assert_eq!(i.first_seen_utc, at(9, 55));
 
         let reqs = requests(&server).await;

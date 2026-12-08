@@ -62,7 +62,7 @@ The app identifier is `com.freesaladman.herald`.
 
 Behaviour:
 
-- Start at login is enabled on first launch. Toggle it from the tray menu ("Start at login").
+- Start at login is off by default. Turn it on from the tray menu ("Start at login"); it honors Windows Startup Apps and Task Manager.
 - Single instance: launching Herald again just opens the pane.
 - Closing the pane does not quit the app; use the tray menu "Quit".
 
@@ -648,10 +648,10 @@ npx vitest run
 npm run build
 ```
 
-Dev runs: point at a scratch home and skip autostart so you do not touch your real setup.
+Dev runs: point at a scratch home so you do not touch your real setup.
 
 ```text
-HERALD_HOME=/path/to/scratch HERALD_NO_AUTOSTART=1 npm run tauri dev
+HERALD_HOME=/path/to/scratch npm run tauri dev
 ```
 
 Logs are in `$HERALD_HOME/logs/herald.<UTC date>.log`; set `RUST_LOG` for more app detail (the CLI uses `-v`). Secrets and tokens are never logged.

@@ -15,15 +15,8 @@ pub const PINNED_KEY: &str = "pinned";
 pub const MUTED_KEY: &str = "muted";
 pub const SNOOZE_KEY: &str = "snoozed_until_utc";
 pub const PANE_SIZE_KEY: &str = "pane_size";
-pub const AUTOSTART_KEY: &str = "autostart_initialized";
 
-const KEYS: [&str; 5] = [
-    PINNED_KEY,
-    MUTED_KEY,
-    SNOOZE_KEY,
-    PANE_SIZE_KEY,
-    AUTOSTART_KEY,
-];
+const KEYS: [&str; 4] = [PINNED_KEY, MUTED_KEY, SNOOZE_KEY, PANE_SIZE_KEY];
 
 enum Job {
     Write(&'static str, String),

@@ -14,11 +14,11 @@ use herald_provider_ado::AdoProviderFactory;
 use herald_provider_sentry::SentryProviderFactory;
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use tauri::{AppHandle, Manager, RunEvent};
-use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_autostart::MacosLauncher;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
-use ui_state::{AUTOSTART_KEY, UiStateCache};
+use ui_state::UiStateCache;
 
 mod alerts;
 mod commands;
@@ -113,11 +113,6 @@ fn config_or_fallback(
             Ok((fallback, errors))
         }
     }
-}
-
-/// Autostart is enabled once, on the first launch, unless disabled by the environment.
-fn should_enable_autostart(initialized: Option<&str>, disabled_by_env: bool) -> bool {
-    !disabled_by_env && initialized != Some("true")
 }
 
 /// Blocks for the first item, then until `quiet` passes with no further items.
@@ -282,22 +277,6 @@ fn init_tracing(home: &Path) -> anyhow::Result<LogGuard> {
     Ok(LogGuard(Mutex::new(Some(guard))))
 }
 
-fn enable_autostart_once(app: &AppHandle, cache: &UiStateCache) {
-    let disabled = std::env::var("HERALD_NO_AUTOSTART").is_ok_and(|v| !v.is_empty());
-    let initialized = cache.get(AUTOSTART_KEY);
-    if !should_enable_autostart(initialized.as_deref(), disabled) {
-        return;
-    }
-    let ok = match app.autolaunch().enable() {
-        Ok(()) => true,
-        Err(e) => {
-            tracing::warn!(error = %e, "enabling autostart failed");
-            false
-        }
-    };
-    cache.set_flag(AUTOSTART_KEY, ok);
-}
-
 fn bootstrap(app: &AppHandle, paths: &Paths) -> anyhow::Result<()> {
     let registry = build_registry();
     let config_path = paths.home.join(CONFIG_FILE);
@@ -337,7 +316,6 @@ fn bootstrap(app: &AppHandle, paths: &Paths) -> anyhow::Result<()> {
         anyhow::Ok((engine, cache))
     })?;
     app.manage(EngineHandle(Mutex::new(Some(Arc::new(engine)))));
-    enable_autostart_once(app, &cache);
     app.manage(cache);
 
     let watcher = watch_config(app.clone(), paths.home.clone(), registry)?;
@@ -605,14 +583,6 @@ auth = { method = \"pat\" }
             load_config(&path, &reg).unwrap_err()
         );
         assert!(load_config(&dir.path().join("missing.toml"), &reg).is_err());
-    }
-
-    #[test]
-    fn autostart_enabled_only_on_first_launch_and_not_when_disabled() {
-        assert!(should_enable_autostart(None, false));
-        assert!(should_enable_autostart(Some("false"), false));
-        assert!(!should_enable_autostart(Some("true"), false));
-        assert!(!should_enable_autostart(None, true));
     }
 
     #[test]

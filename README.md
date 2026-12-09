@@ -120,6 +120,40 @@ min_level = "error"                        # debug, info, warning, error (defaul
 
 `base_url` must be https (http only for localhost). The only auth method is `token`.
 
+For a public status page built on the Atlassian Statuspage JSON API, use `provider = "statuspage"` (one connection per page, no credentials):
+
+```toml
+[[connections]]
+id = "example-status"
+provider = "statuspage"
+enabled = true
+auth = { method = "none" }
+base_url = "https://status.example.com"   # https only (http for localhost)
+components = []                            # names or globs; empty = all
+min_impact = "none"                        # none (default), minor, major or critical
+```
+
+It polls two sources: `incidents` (`status.incident.opened`, `.updated` and `.resolved`) and `components` (`status.component.changed`). The first sync seeds silently.
+
+For any JSON endpoint, use `provider = "json"` (one connection per watched value):
+
+```toml
+[[connections]]
+id = "queue-depth"
+provider = "json"
+enabled = true
+auth = { method = "none" }                 # or "header" (secret stored in the keychain)
+url = "https://api.example.com/stats"
+path = "/queue/depth"                      # RFC 6901 JSON pointer
+label = "Queue depth"
+mode = "threshold"                         # change (default), threshold or regex
+op = ">"                                   # threshold only: >, >=, <, <=, ==, !=
+value = "100"                              # threshold operand, or the regex
+# header_name = "X-Api-Key"                # with auth "header"; default Authorization
+```
+
+In `change` mode a `watch.changed` fires when the value differs from the last poll. In `threshold` and `regex` modes a `watch.matched` fires when the condition starts to hold, and a `watch.changed` with `cleared: true` when it stops. The first poll seeds silently. Redirects are not followed, and responses over 1 MiB are rejected.
+
 ### 2. Create a PAT
 
 In Azure DevOps create a personal access token with these scopes only:
@@ -174,7 +208,7 @@ Notification levels decide what an event does. Each event gets one level when He
 | `pane` | pane, hooks and stream; no toast or sound, and it does not bump the tray or unviewed count |
 | `ignore` | stored in `herald.db` only (see `herald events`); no pane row, hook or stream delivery |
 
-Levels are set per category, the event type prefix: `pr`, `branch`, `run`, `release`, `deploy`, `approval` and `issue`. The system types `auth.failed`, `source.disabled`, `catchup.summary`, `record.activated` and `timer.fired` are not configurable.
+Levels are set per category, the event type prefix: `pr`, `branch`, `run`, `release`, `deploy`, `approval`, `issue`, `status` and `watch`. The system types `auth.failed`, `source.disabled`, `catchup.summary`, `record.activated` and `timer.fired` are not configurable.
 
 ```toml
 [notify]
@@ -260,11 +294,14 @@ Event types and default severity (severity drives the card colour and toast dura
 | everything else | info |
 | `issue.new`, `issue.regressed` with `issue.level` `fatal` | critical |
 | `issue.new`, `issue.regressed` with `issue.level` `error` | warn |
+| `status.incident.opened`, `.updated`, `status.component.changed` with `data.impact` critical or major | critical |
+| the same with `data.impact` minor, and `watch.matched` | warn |
+| `status.incident.resolved`, `status.component.changed` back to operational | success |
 | `catchup.summary` | highest severity among the summarised events |
 
 Other types: `issue.new` and `issue.regressed` at any other level (info), `pr.created`, `pr.published`, `pr.abandoned`, `pr.reactivated`, `pr.iteration.pushed`, `pr.reviewer.added`, `pr.reviewer.removed`, `pr.votes.reset`, `pr.comment.added`, `pr.comment.replied`, `pr.thread.status.changed`, `pr.autocomplete.set`, `pr.autocomplete.cancelled`, `branch.created`, `branch.pushed`, `branch.forcepushed`, `branch.deleted`, `release.created`, `deploy.started`, `approval.completed`, `record.activated` (fired when you click a pane record; never alerts or shows in the pane), `timer.fired` (fired by a `[[timers]]` entry; see [Timers](#timers); never alerts or shows in the pane).
 
-Types starting `run.`, `release.`, `deploy.`, `approval.`, plus `issue.new`, `issue.regressed`, `pr.policy.changed`, `pr.conflicts.*`, `pr.rereview.needed`, `catchup.summary`, `auth.failed`, `source.disabled` and `timer.fired`, have actor kind `system`.
+Types starting `run.`, `release.`, `deploy.`, `approval.`, `status.`, `watch.`, plus `issue.new`, `issue.regressed`, `pr.policy.changed`, `pr.conflicts.*`, `pr.rereview.needed`, `catchup.summary`, `auth.failed`, `source.disabled` and `timer.fired`, have actor kind `system`.
 
 ## Config reference
 
@@ -272,11 +309,11 @@ All keys are snake_case TOML. Every section is optional; the defaults are below 
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `polling.fast_secs` | 60 | pipelines, releases, approvals, issues |
+| `polling.fast_secs` | 60 | pipelines, releases, approvals, issues, status pages, JSON watches |
 | `polling.pr_secs` | 120 | pull requests and their threads |
 | `polling.slow_secs` | 600 | branches, discovery scan, identity and group refresh, local clone index |
 | `polling.max_lookback_days` | 14 | how far back the first sync and catch-up look |
-| `notify.<category>` | `"alert"` | level (`alert`, `pane` or `ignore`) for `pr`, `branch`, `run`, `release`, `deploy`, `approval` or `issue` events |
+| `notify.<category>` | `"alert"` | level (`alert`, `pane` or `ignore`) for `pr`, `branch`, `run`, `release`, `deploy`, `approval`, `issue`, `status` or `watch` events |
 | `notify.group.<category>` | the category's normal level | level for those events when they reached you only through a group |
 | `notify.rules[].on` | required | event type globs the rule applies to |
 | `notify.rules[].match` | `{}` | dotted event JSON paths to glob values, as in hooks; all must match |

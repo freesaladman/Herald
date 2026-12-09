@@ -23,6 +23,10 @@ const NAME_PATTERN = /^[a-z0-9-]+$/;
 const NAME_MESSAGE = "Use lowercase letters, digits and - only";
 const STEPS = ["Provider", "Sign in", "Details"];
 const SEARCH_THRESHOLD = 10;
+const PROVIDER_BLURBS: Record<string, string> = {
+  ado: "Pull requests, pipelines and releases",
+  sentry: "New and regressed issues",
+};
 
 export function errorMessage(e: unknown): string {
   return e instanceof ApiError ? e.message : String(e);
@@ -108,7 +112,7 @@ function ScopePicker({
       className="field scope"
       aria-describedby={ids(field.help && `${base}-help`, `${base}-summary`)}
     >
-      <legend>{field.label}</legend>
+      <legend className="section-label">{field.label.toLowerCase()}</legend>
       {field.help && (
         <span className="field-help" id={`${base}-help`}>
           {field.help}
@@ -157,8 +161,13 @@ function ScopePicker({
         {selected.length > 0 && (
           <>
             {" "}
-            <button type="button" className="link" onClick={() => onChange([])}>
-              Select none
+            <button
+              type="button"
+              className="link"
+              aria-label="Select none"
+              onClick={() => onChange([])}
+            >
+              clear
             </button>
           </>
         )}
@@ -478,6 +487,7 @@ export function ConnectionWizard({
       <div ref={stepRef}>
         {step === 1 && (
           <div className="wizard-cards">
+            <div className="section-label">pick a provider</div>
             {providers === null && !error && (
               <span className="field-help">Loading providers</span>
             )}
@@ -486,14 +496,25 @@ export function ConnectionWizard({
                 key={p.kind}
                 type="button"
                 className="wizard-card"
+                aria-label={p.displayName}
                 onClick={() => pickProvider(p)}
               >
-                {p.displayName}
+                <span className="wizard-card-name">{p.displayName}</span>
+                {PROVIDER_BLURBS[p.kind] && (
+                  <span className="wizard-card-desc">
+                    {PROVIDER_BLURBS[p.kind]}
+                  </span>
+                )}
               </button>
             ))}
-            <div className="wizard-actions" style={{ flexBasis: "100%" }}>
-              <button type="button" className="btn btn-ghost" onClick={cancel}>
-                Cancel
+            <div className="wizard-actions">
+              <button
+                type="button"
+                className="btn-ghost btn-muted"
+                aria-label="Cancel"
+                onClick={cancel}
+              >
+                cancel
               </button>
             </div>
           </div>
@@ -505,13 +526,11 @@ export function ConnectionWizard({
             className="wizard"
             noValidate
           >
-            <div className="field-help">{provider.displayName}</div>
+            <div className="section-label">{provider.displayName}</div>
             {signInFields.map(fieldInput)}
             {provider.authMethods.map((m) => (
               <div className="field" key={m.id}>
-                <label
-                  style={{ display: "flex", gap: 6, alignItems: "center" }}
-                >
+                <label className="check">
                   <input
                     type="radio"
                     name="auth-method"
@@ -530,7 +549,10 @@ export function ConnectionWizard({
                   {m.label}
                 </label>
                 {m.help && (
-                  <span className="field-help" id={`wiz-auth-${m.id}-help`}>
+                  <span
+                    className="field-help field-indent"
+                    id={`wiz-auth-${m.id}-help`}
+                  >
                     {m.help}
                   </span>
                 )}
@@ -546,10 +568,11 @@ export function ConnectionWizard({
                 <div>
                   <button
                     type="button"
-                    className="btn btn-ghost"
+                    className="btn-ghost btn-muted"
+                    aria-label={`Replace ${method.secret.label.toLowerCase()}`}
                     onClick={() => setReplacing(true)}
                   >
-                    Replace {method.secret.label.toLowerCase()}
+                    [replace]
                   </button>
                 </div>
               </div>
@@ -589,29 +612,40 @@ export function ConnectionWizard({
               </div>
             )}
             <div className="wizard-actions">
-              <button type="button" className="btn btn-ghost" onClick={cancel}>
-                Cancel
+              <button
+                type="button"
+                className="btn-ghost btn-muted"
+                aria-label="Cancel"
+                onClick={cancel}
+              >
+                cancel
               </button>
               {!editing && (
                 <button
                   type="button"
-                  className="btn btn-ghost"
+                  className="btn-ghost btn-muted"
+                  aria-label="Back"
                   onClick={goBack}
                 >
-                  Back
+                  back
                 </button>
               )}
               {(signInError || editing) && (
                 <button
                   type="button"
-                  className="btn btn-ghost"
+                  className="btn-ghost btn-muted"
                   onClick={continueUntested}
                 >
                   Continue without testing
                 </button>
               )}
-              <button type="submit" className="btn" disabled={busy}>
-                {busy ? "Testing..." : "Test and continue"}
+              <button
+                type="submit"
+                className="btn"
+                aria-label={busy ? "Testing..." : "Test and continue"}
+                disabled={busy}
+              >
+                {busy ? "testing…" : "test and continue →"}
               </button>
             </div>
           </form>
@@ -620,7 +654,8 @@ export function ConnectionWizard({
         {step === 3 && provider && (
           <form onSubmit={(e) => void save(e)} className="wizard" noValidate>
             {signedInAs && (
-              <div role="status" className="field-help">
+              <div role="status" className="sev-text-success">
+                <span aria-hidden="true">✓ </span>
                 {signedInAs}
               </div>
             )}
@@ -661,7 +696,7 @@ export function ConnectionWizard({
                 onRetry={() => void loadScope(f.key)}
               />
             ))}
-            <label style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            <label className="check">
               <input
                 type="checkbox"
                 checked={enabled}
@@ -690,14 +725,29 @@ export function ConnectionWizard({
               </div>
             </details>
             <div className="wizard-actions">
-              <button type="button" className="btn btn-ghost" onClick={cancel}>
-                Cancel
+              <button
+                type="button"
+                className="btn-ghost btn-muted"
+                aria-label="Cancel"
+                onClick={cancel}
+              >
+                cancel
               </button>
-              <button type="button" className="btn btn-ghost" onClick={goBack}>
-                Back
+              <button
+                type="button"
+                className="btn-ghost btn-muted"
+                aria-label="Back"
+                onClick={goBack}
+              >
+                back
               </button>
-              <button type="submit" className="btn" disabled={busy}>
-                Save
+              <button
+                type="submit"
+                className="btn"
+                aria-label="Save"
+                disabled={busy}
+              >
+                save
               </button>
             </div>
           </form>

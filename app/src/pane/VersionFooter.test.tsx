@@ -13,7 +13,7 @@ describe("VersionFooter", () => {
     mockIPC((cmd) => (cmd === "plugin:app|version" ? "1.2.3" : null));
     render(<VersionFooter />);
     expect(await screen.findByTestId("version-footer")).toHaveTextContent(
-      "Herald v1.2.3",
+      "herald v1.2.3",
     );
   });
 

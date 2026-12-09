@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeSetting } from "./pane/ThemeSetting";
@@ -87,9 +87,14 @@ describe("ThemeSetting", () => {
   it("lists the three options and saves the pick", async () => {
     mockSystem(true);
     render(<ThemeSetting />);
-    const select = screen.getByLabelText("Theme");
-    expect(select).toHaveValue("system");
-    await userEvent.selectOptions(select, "light");
+    const group = screen.getByRole("group", { name: "Theme" });
+    const pressed = () =>
+      within(group)
+        .getAllByRole("button", { pressed: true })
+        .map((b) => b.textContent);
+    expect(pressed()).toEqual(["system"]);
+    await userEvent.click(within(group).getByRole("button", { name: "light" }));
+    expect(pressed()).toEqual(["light"]);
     expect(localStorage.getItem(THEME_KEY)).toBe("light");
     expect(root()).toBe("light");
   });

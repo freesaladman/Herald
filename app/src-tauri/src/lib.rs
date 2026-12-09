@@ -26,6 +26,8 @@ mod sound;
 mod theme;
 mod tray;
 mod ui_state;
+#[cfg(desktop)]
+mod update;
 mod windows;
 
 const CONFIG_FILE: &str = "config.toml";
@@ -73,6 +75,13 @@ struct LogGuard(Mutex<Option<tracing_appender::non_blocking::WorkerGuard>>);
 pub fn request_quit(app: &AppHandle) {
     app.state::<QuitFlag>().0.store(true, Ordering::SeqCst);
     app.exit(0);
+}
+
+/// Restarts the app through the normal exit path (ExitRequested then Exit), so
+/// `prepare_exit` still runs. Doesn't depend on the tray or alerts tasks being alive.
+pub(crate) fn request_restart(app: &AppHandle) {
+    app.state::<QuitFlag>().0.store(true, Ordering::SeqCst);
+    app.request_restart();
 }
 
 fn build_registry() -> Arc<ProviderRegistry> {
@@ -369,6 +378,37 @@ fn shutdown_engine(app: &AppHandle) {
     }
 }
 
+/// Stops the background tasks, drains the engine and flushes the log. Safe to call more
+/// than once: every step takes its handle, so later calls find nothing to do.
+///
+/// Blocks (`shutdown_engine` uses `block_on`), so it must not be called inside a tokio async
+/// context (block_on panics there); a plain thread, spawn_blocking or the RunEvent::Exit
+/// callback are fine.
+pub(crate) fn prepare_exit(app: &AppHandle) {
+    tray::abort(app);
+    if let Some(a) = app.try_state::<alerts::Alerts>() {
+        a.abort();
+    }
+    #[cfg(desktop)]
+    if let Some(u) = app.try_state::<update::UpdateChecker>() {
+        u.abort();
+    }
+    if let Some(w) = app.try_state::<commands::StatusWatcher>() {
+        w.abort();
+    }
+    if let Some(r) = app.try_state::<commands::UnviewedRefresher>() {
+        r.abort();
+    }
+    shutdown_engine(app);
+    if let Some(guard) = app.try_state::<LogGuard>() {
+        guard
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let paths = Paths::from_env();
@@ -377,8 +417,11 @@ pub fn run() {
     #[allow(clippy::expect_used)]
     let log_guard = init_tracing(&paths.home).expect("initialise logging");
 
+    let app = tauri::Builder::default();
+    #[cfg(desktop)]
+    let app = app.plugin(tauri_plugin_updater::Builder::new().build());
     #[allow(clippy::expect_used)]
-    let app = tauri::Builder::default()
+    let app = app
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             windows::show_pane(app);
         }))
@@ -426,6 +469,8 @@ pub fn run() {
             app.manage(commands::UnviewedRefresher::spawn(app.handle()));
             app.manage(sound::SoundPlayer::new());
             app.manage(alerts::Alerts::spawn(app.handle()));
+            #[cfg(desktop)]
+            app.manage(update::UpdateChecker::spawn(app.handle()));
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -437,26 +482,7 @@ pub fn run() {
                 api.prevent_exit();
             }
         }
-        RunEvent::Exit => {
-            tray::abort(app);
-            if let Some(a) = app.try_state::<alerts::Alerts>() {
-                a.abort();
-            }
-            if let Some(w) = app.try_state::<commands::StatusWatcher>() {
-                w.abort();
-            }
-            if let Some(r) = app.try_state::<commands::UnviewedRefresher>() {
-                r.abort();
-            }
-            shutdown_engine(app);
-            if let Some(guard) = app.try_state::<LogGuard>() {
-                guard
-                    .0
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .take();
-            }
-        }
+        RunEvent::Exit => prepare_exit(app),
         _ => {}
     });
 }

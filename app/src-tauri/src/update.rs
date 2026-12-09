@@ -1,0 +1,360 @@
+//! Daily update check, the once-a-day toast and the tray "Update to vX" item.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use chrono::{DateTime, Local, NaiveDate, Utc};
+use herald_core::config::ToastConfig;
+use herald_core::event::Severity;
+use tauri::menu::MenuItem;
+use tauri::{AppHandle, Manager};
+use tauri_plugin_updater::{Error as UpdaterError, Update, UpdaterExt};
+
+use crate::EngineHandle;
+use crate::alerts::{Alerts, info_card};
+use crate::ui_state::{UPDATE_ALERTED_KEY, UiStateCache};
+
+const FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
+const ALERT_RETRY: Duration = Duration::from_secs(60 * 60);
+const CHECK_EVERY: chrono::Duration = chrono::Duration::hours(24);
+const MENU_ID: &str = "update";
+const DATE_FORMAT: &str = "%Y-%m-%d";
+
+struct Pending {
+    version: String,
+    update: Update,
+}
+
+/// Owns the check task, the pending update and its tray item. Managed state.
+pub struct UpdateChecker {
+    task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    pending: Mutex<Option<Pending>>,
+    item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    installing: AtomicBool,
+    /// Set by the updater's exit hook: the app is already shut down, so a failure must restart.
+    torn_down: Arc<AtomicBool>,
+}
+
+impl UpdateChecker {
+    pub fn spawn(app: &AppHandle) -> Self {
+        Self {
+            task: Mutex::new(Some(tauri::async_runtime::spawn(run(app.clone())))),
+            pending: Mutex::new(None),
+            item: Mutex::new(None),
+            installing: AtomicBool::new(false),
+            torn_down: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    pub fn abort(&self) {
+        if let Some(h) = self
+            .task
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            h.abort();
+        }
+    }
+
+    fn pending_version(&self) -> Option<String> {
+        let pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        pending.as_ref().map(|p| p.version.clone())
+    }
+}
+
+fn should_alert(last: Option<&str>, today: NaiveDate) -> bool {
+    last.and_then(|s| NaiveDate::parse_from_str(s, DATE_FORMAT).ok()) != Some(today)
+}
+
+fn check_due(last: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
+    last.is_none_or(|t| now - t >= CHECK_EVERY)
+}
+
+/// Only a real answer counts; errors, including ReleaseNotFound, are retried next tick.
+fn check_answered<T>(result: &Result<T, UpdaterError>) -> bool {
+    result.is_ok()
+}
+
+fn should_withdraw(has_pending: bool, installing: bool) -> bool {
+    has_pending && !installing
+}
+
+fn menu_label(version: &str, installing: bool) -> String {
+    if installing {
+        format!("Updating to v{version}...")
+    } else {
+        format!("Update to v{version}")
+    }
+}
+
+async fn run(app: AppHandle) {
+    tokio::time::sleep(FIRST_CHECK_DELAY).await;
+    let mut last_check: Option<DateTime<Utc>> = None;
+    loop {
+        let now = Utc::now();
+        // Wall-clock, not a 24 h sleep: monotonic timers stall while the OS sleeps.
+        if check_due(last_check, now) && check(&app).await {
+            last_check = Some(now);
+        }
+        alert_if_due(&app);
+        tokio::time::sleep(ALERT_RETRY).await;
+    }
+}
+
+/// Returns whether the check got an answer; failures are retried on the next tick.
+async fn check(app: &AppHandle) -> bool {
+    let Some(checker) = app.try_state::<UpdateChecker>() else {
+        return false;
+    };
+    let handle = app.clone();
+    let torn_down = checker.torn_down.clone();
+    // The Update returned carries this hook, and it is the one that gets installed.
+    let updater = app
+        .updater_builder()
+        .on_before_exit(move || {
+            torn_down.store(true, Ordering::SeqCst);
+            crate::prepare_exit(&handle);
+            handle.cleanup_before_exit();
+        })
+        .build();
+    let result = match updater {
+        Ok(u) => u.check().await,
+        Err(e) => Err(e),
+    };
+    let answered = check_answered(&result);
+    match result {
+        Ok(Some(update)) => {
+            // Held across the item update so an install starting now sees one state or the other.
+            let mut pending = checker
+                .pending
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if checker.installing.load(Ordering::SeqCst) {
+                tracing::debug!("update found while installing; keeping the current one");
+            } else if pending.as_ref().map(|p| p.version.as_str()) != Some(update.version.as_str())
+            {
+                let version = update.version.clone();
+                tracing::info!(%version, "update available");
+                *pending = Some(Pending {
+                    version: version.clone(),
+                    update,
+                });
+                show_item(app, &checker, &version);
+            }
+        }
+        Ok(None) => {
+            tracing::debug!("no update available");
+            withdraw(app, &checker);
+        }
+        // The plugin returns this for any non-2xx response, so it may be an outage or rate limit.
+        Err(UpdaterError::ReleaseNotFound) => {
+            tracing::info!("update manifest not found or not served");
+        }
+        Err(e) => tracing::warn!(error = %e, "update check failed"),
+    }
+    answered
+}
+
+/// Drops a pending update the server no longer offers. Same lock order as `check` and
+/// `install`, and a running install keeps its update.
+fn withdraw(app: &AppHandle, checker: &UpdateChecker) {
+    let mut pending = checker
+        .pending
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if !should_withdraw(pending.is_some(), checker.installing.load(Ordering::SeqCst)) {
+        return;
+    }
+    tracing::info!("update withdrawn");
+    *pending = None;
+    let item = checker
+        .item
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    if let (Some(item), Some(menu)) = (item, crate::tray::menu(app))
+        && let Err(e) = menu.remove(&item)
+    {
+        tracing::warn!(error = %e, "removing update tray item failed");
+    }
+}
+
+fn show_item(app: &AppHandle, checker: &UpdateChecker, version: &str) {
+    let label = menu_label(version, false);
+    let mut slot = checker.item.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(item) = slot.as_ref() {
+        let _ = item.set_text(label);
+        return;
+    }
+    let Some(menu) = crate::tray::menu(app) else {
+        tracing::warn!("tray menu unavailable; update item not added");
+        return;
+    };
+    match MenuItem::with_id(app, MENU_ID, label, true, None::<&str>) {
+        Ok(item) => match menu.insert(&item, 0) {
+            Ok(()) => *slot = Some(item),
+            Err(e) => tracing::warn!(error = %e, "adding update tray item failed"),
+        },
+        Err(e) => tracing::warn!(error = %e, "creating update tray item failed"),
+    }
+}
+
+fn toast_config(app: &AppHandle) -> ToastConfig {
+    app.try_state::<EngineHandle>()
+        .and_then(|h| h.get())
+        .map(|e| e.config().toast.clone())
+        .unwrap_or_default()
+}
+
+fn alert_if_due(app: &AppHandle) {
+    let (Some(checker), Some(cache), Some(alerts)) = (
+        app.try_state::<UpdateChecker>(),
+        app.try_state::<UiStateCache>(),
+        app.try_state::<Alerts>(),
+    ) else {
+        return;
+    };
+    let Some(version) = checker.pending_version() else {
+        return;
+    };
+    if checker.installing.load(Ordering::SeqCst) {
+        return;
+    }
+    // The once-a-day toast follows the user's local day on purpose.
+    let today = Local::now().date_naive();
+    if !should_alert(cache.get(UPDATE_ALERTED_KEY).as_deref(), today) || Alerts::suppressed(app) {
+        return;
+    }
+    alerts.show(info_card(
+        format!("app-update-{}", Utc::now().timestamp_millis()),
+        format!("Herald v{version} is available"),
+        "Update from the tray menu".to_string(),
+        &toast_config(app),
+    ));
+    cache.set(UPDATE_ALERTED_KEY, &today.format(DATE_FORMAT).to_string());
+}
+
+/// Tray click. Runs on the main thread, so the work is spawned.
+pub fn on_menu(app: &AppHandle) {
+    tauri::async_runtime::spawn(install(app.clone()));
+}
+
+fn set_installing(checker: &UpdateChecker, version: &str, installing: bool) {
+    checker.installing.store(installing, Ordering::SeqCst);
+    let slot = checker.item.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(item) = slot.as_ref() {
+        let _ = item.set_text(menu_label(version, installing));
+        let _ = item.set_enabled(!installing);
+    }
+}
+
+async fn install(app: AppHandle) {
+    let Some(checker) = app.try_state::<UpdateChecker>() else {
+        return;
+    };
+    let (version, update) = {
+        let pending = checker
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(p) = pending.as_ref() else {
+            return;
+        };
+        if checker.installing.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        (p.version.clone(), p.update.clone())
+    };
+    set_installing(&checker, &version, true);
+
+    tracing::info!(%version, "downloading update");
+    let outcome = match update.download(|_, _| {}, || {}).await {
+        Ok(bytes) => {
+            tracing::info!(%version, "update downloaded");
+            // install() blocks and, on Windows, never returns on success.
+            tauri::async_runtime::spawn_blocking(move || {
+                tracing::info!("launching installer");
+                update.install(bytes)
+            })
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r.map_err(|e| e.to_string()))
+        }
+        Err(e) => Err(e.to_string()),
+    };
+    match outcome {
+        Ok(()) => crate::request_restart(&app),
+        Err(error) => {
+            tracing::warn!(%error, "update failed");
+            if checker.torn_down.load(Ordering::SeqCst) {
+                crate::request_restart(&app);
+            } else {
+                set_installing(&checker, &version, false);
+                show_failure(&app);
+            }
+        }
+    }
+}
+
+fn show_failure(app: &AppHandle) {
+    let Some(alerts) = app.try_state::<Alerts>() else {
+        return;
+    };
+    let mut card = info_card(
+        format!("app-update-{}", Utc::now().timestamp_millis()),
+        "Update failed",
+        "See the Herald log".to_string(),
+        &toast_config(app),
+    );
+    card.severity = Severity::Warn;
+    alerts.show(card);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn day(s: &str) -> NaiveDate {
+        NaiveDate::parse_from_str(s, DATE_FORMAT).unwrap()
+    }
+
+    #[test]
+    fn should_alert_when_unset_unparsable_or_another_day() {
+        let today = day("2026-12-08");
+        assert!(should_alert(None, today));
+        assert!(should_alert(Some(""), today));
+        assert!(should_alert(Some("garbage"), today));
+        assert!(should_alert(Some("2026-12-07"), today));
+        assert!(!should_alert(Some("2026-12-08"), today));
+    }
+
+    #[test]
+    fn check_due_after_a_day_or_when_never_checked() {
+        let now = Utc::now();
+        assert!(check_due(None, now));
+        assert!(!check_due(Some(now - chrono::Duration::hours(23)), now));
+        assert!(check_due(Some(now - chrono::Duration::hours(24)), now));
+    }
+
+    #[test]
+    fn check_answered_only_for_ok() {
+        assert!(check_answered::<()>(&Ok(())));
+        assert!(!check_answered::<()>(&Err(UpdaterError::ReleaseNotFound)));
+        assert!(!check_answered::<()>(&Err(UpdaterError::EmptyEndpoints)));
+    }
+
+    #[test]
+    fn should_withdraw_only_a_pending_update_with_no_install_running() {
+        assert!(should_withdraw(true, false));
+        assert!(!should_withdraw(false, false));
+        assert!(!should_withdraw(true, true));
+    }
+
+    #[test]
+    fn menu_label_reflects_installing() {
+        assert_eq!(menu_label("1.2.3", false), "Update to v1.2.3");
+        assert_eq!(menu_label("1.2.3", true), "Updating to v1.2.3...");
+    }
+}

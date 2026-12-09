@@ -17,12 +17,15 @@ pub const SNOOZE_KEY: &str = "snoozed_until_utc";
 pub const PANE_SIZE_KEY: &str = "pane_size";
 pub const AUTOSTART_KEY: &str = "autostart_initialized";
 
-const KEYS: [&str; 5] = [
+pub const UPDATE_ALERTED_KEY: &str = "update_alerted_on";
+
+const KEYS: [&str; 6] = [
     PINNED_KEY,
     MUTED_KEY,
     SNOOZE_KEY,
     PANE_SIZE_KEY,
     AUTOSTART_KEY,
+    UPDATE_ALERTED_KEY,
 ];
 
 enum Job {

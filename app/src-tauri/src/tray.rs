@@ -180,6 +180,7 @@ impl Icons {
 /// Menu items whose state follows the store; kept for refreshes. Managed state.
 pub struct TrayState {
     _tray: TrayIcon,
+    menu: Menu<tauri::Wry>,
     mute: CheckMenuItem<tauri::Wry>,
     autostart: CheckMenuItem<tauri::Wry>,
     resume: MenuItem<tauri::Wry>,
@@ -262,6 +263,8 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
                 engine.poll_now();
             }
         }
+        #[cfg(desktop)]
+        "update" => crate::update::on_menu(app),
         "quit" => crate::request_quit(app),
         _ => {}
     }
@@ -383,6 +386,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
 
     app.manage(TrayState {
         _tray: tray,
+        menu,
         mute,
         autostart,
         resume,
@@ -447,6 +451,11 @@ async fn sleep_until_or_pending(at: Option<tokio::time::Instant>) {
         Some(at) => tokio::time::sleep_until(at).await,
         None => std::future::pending().await,
     }
+}
+
+/// The tray menu, for items added after setup.
+pub fn menu(app: &AppHandle) -> Option<Menu<tauri::Wry>> {
+    app.try_state::<TrayState>().map(|s| s.menu.clone())
 }
 
 pub fn abort(app: &AppHandle) {

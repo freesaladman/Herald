@@ -9,6 +9,7 @@ use herald_core::event::{Event, Severity, event_types};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::EngineHandle;
@@ -36,23 +37,70 @@ pub struct ToastCard {
 }
 
 /// Owns the alerts task so exit can abort it.
-pub struct Alerts(Mutex<Option<tauri::async_runtime::JoinHandle<()>>>);
+pub struct Alerts {
+    task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    app_cards: Option<mpsc::UnboundedSender<ToastCard>>,
+}
 
 impl Alerts {
     pub fn spawn(app: &AppHandle) -> Self {
         let bus = app.state::<EngineHandle>().get().map(|e| e.bus());
+        let (tx, app_rx) = mpsc::unbounded_channel();
         let handle = bus.map(|bus| {
             let rx = bus.subscribe();
             let hover = app.state::<ToastHover>().0.subscribe();
-            tauri::async_runtime::spawn(run(app.clone(), rx, hover))
+            tauri::async_runtime::spawn(run(app.clone(), rx, hover, app_rx))
         });
-        Self(Mutex::new(handle))
+        Self {
+            app_cards: handle.is_some().then_some(tx),
+            task: Mutex::new(handle),
+        }
+    }
+
+    /// Queues a card from app code: no sound, no batching. Callers check `suppressed` first.
+    pub fn show(&self, card: ToastCard) {
+        if let Some(tx) = &self.app_cards
+            && tx.send(card).is_err()
+        {
+            tracing::debug!("alerts task gone, app toast dropped");
+        }
+    }
+
+    /// Whether toasts are snoozed or the OS asks not to interrupt.
+    pub fn suppressed(app: &AppHandle) -> bool {
+        let snoozed = app
+            .try_state::<UiStateCache>()
+            .is_some_and(|c| is_snoozed(c.get(SNOOZE_KEY).as_deref(), Utc::now()));
+        snoozed || os_suppressed()
     }
 
     pub fn abort(&self) {
-        if let Some(h) = self.0.lock().unwrap_or_else(PoisonError::into_inner).take() {
+        if let Some(h) = self
+            .task
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
             h.abort();
         }
+    }
+}
+
+/// An info card for app-originated notices.
+pub fn info_card(
+    card_id: impl Into<String>,
+    title: impl Into<String>,
+    subtitle: impl Into<Option<String>>,
+    cfg: &ToastConfig,
+) -> ToastCard {
+    ToastCard {
+        card_id: card_id.into(),
+        severity: Severity::Info,
+        title: title.into(),
+        subtitle: subtitle.into(),
+        count: 1,
+        duration_ms: duration_ms(Severity::Info, cfg),
+        test: false,
     }
 }
 
@@ -171,6 +219,23 @@ impl ToastQueue {
         self.items.len() != before
     }
 
+    /// Counts down the existing cards, then adds `incoming`, so a card arriving after an
+    /// idle stretch keeps its full duration.
+    fn advance_then_push(
+        &mut self,
+        elapsed: Duration,
+        hovering: bool,
+        max_visible: usize,
+        incoming: Option<ToastCard>,
+    ) -> bool {
+        let mut changed = self.advance(elapsed, hovering, max_visible);
+        if let Some(card) = incoming {
+            self.push(vec![card]);
+            changed = true;
+        }
+        changed
+    }
+
     fn next_expiry(&self, max_visible: usize) -> Option<Duration> {
         self.items
             .iter()
@@ -272,6 +337,7 @@ async fn run(
     app: AppHandle,
     mut rx: tokio::sync::broadcast::Receiver<Arc<Event>>,
     mut hover_rx: tokio::sync::watch::Receiver<bool>,
+    mut app_rx: mpsc::UnboundedReceiver<ToastCard>,
 ) {
     let mut queue = ToastQueue::default();
     let mut batch: Vec<Arc<Event>> = Vec::new();
@@ -292,7 +358,11 @@ async fn run(
             queue.next_expiry(max)
         };
         let hover_deadline = hover_since.filter(|_| hovering).map(|s| s + HOVER_MAX);
+        let mut app_card = None;
         tokio::select! {
+            Some(card) = app_rx.recv() => {
+                app_card = Some(card);
+            }
             received = rx.recv() => match received {
                 Ok(event) => {
                     unviewed_dirty |= event.in_pane();
@@ -332,7 +402,7 @@ async fn run(
             }
         }
         let now = Instant::now();
-        let mut changed = queue.advance(now - last, hovering, max);
+        let mut changed = queue.advance_then_push(now - last, hovering, max, app_card);
         last = now;
         let raw_hover = *hover_rx.borrow();
         match (raw_hover, hover_since) {
@@ -478,6 +548,34 @@ mod tests {
             event("pr:2", "b", Severity::Info),
         ]);
         assert_eq!(c[0].title, "2 updates on Build failed");
+    }
+
+    #[test]
+    fn app_card_queues_alongside_bus_cards() {
+        let mut q = ToastQueue::default();
+        q.push(cards(&[event("pr:1", "Opened", Severity::Info)]));
+        let card = info_card(
+            "app-update-1",
+            "Herald v1 is available",
+            Some("Tray".to_string()),
+            &cfg(),
+        );
+        assert_eq!((card.count, card.duration_ms, card.test), (1, 6000, false));
+        assert!(q.advance_then_push(Duration::ZERO, false, 4, Some(card)));
+        let snap = q.snapshot(4);
+        assert_eq!(snap.len(), 2);
+        assert_eq!(snap[1].card_id, "app-update-1");
+        assert_eq!(snap[1].subtitle.as_deref(), Some("Tray"));
+    }
+
+    #[test]
+    fn app_card_arriving_after_an_idle_stretch_keeps_its_full_duration() {
+        let mut q = ToastQueue::default();
+        let card = info_card("app-update-1", "t", None, &cfg());
+        let idle = Duration::from_millis(card.duration_ms * 10);
+        assert!(q.advance_then_push(idle, false, 4, Some(card)));
+        assert_eq!(q.snapshot(4).len(), 1);
+        assert_eq!(q.next_expiry(4), Some(Duration::from_millis(6000)));
     }
 
     #[test]

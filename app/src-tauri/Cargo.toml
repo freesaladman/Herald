@@ -1,6 +1,6 @@
 [package]
 name = "herald-app"
-version = "0.1.9"
+version = "0.1.11"
 description = "Herald tray app"
 authors = ["freesaladman"]
 edition = "2024"

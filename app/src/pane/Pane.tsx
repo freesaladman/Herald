@@ -14,6 +14,7 @@ import {
 } from "../api";
 import { Connections } from "./Connections";
 import { RecordRow } from "./RecordRow";
+import { VersionFooter } from "./VersionFooter";
 
 type View = "records" | "connections";
 
@@ -262,12 +263,15 @@ export function Pane() {
         </div>
       )}
       {view === "connections" ? (
-        <Connections
-          connections={ui?.connections ?? []}
-          secretsNative={ui?.secretsNative ?? true}
-          startWizard={startWizard}
-          onBack={() => setView("records")}
-        />
+        <>
+          <Connections
+            connections={ui?.connections ?? []}
+            secretsNative={ui?.secretsNative ?? true}
+            startWizard={startWizard}
+            onBack={() => setView("records")}
+          />
+          <VersionFooter />
+        </>
       ) : (
         <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
           {events.length === 0 ? (

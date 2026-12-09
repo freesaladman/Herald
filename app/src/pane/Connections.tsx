@@ -277,10 +277,11 @@ export function Connections({
   return (
     <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
       {onBack && !removing && (
-        <div style={{ padding: "4px 12px" }}>
+        <div className="row">
           <button type="button" className="btn btn-ghost" onClick={onBack}>
             Back
           </button>
+          <strong>Settings</strong>
         </div>
       )}
       <ThemeSetting />

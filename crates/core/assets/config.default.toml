@@ -108,3 +108,18 @@ action = "open-url"
 # env = { MY_TOKEN_NAME = "build-alerts" }
 # timeout_secs = 30
 # debounce_secs = 10
+
+# Timers fire a timer.fired event on a fixed interval so hooks can run on a schedule.
+#   name           unique, lowercase letters, digits and dashes
+#   every          interval from 15s to 24h: "90s", "5m", "1h30m", "2h"
+#   enabled        default true
+#   fire_on_wake   fire once after a slot missed while the app was off or asleep (default false)
+# [[timers]]
+# name = "nightly-sync"
+# every = "5m"
+
+# [[hooks]]
+# name = "run-nightly-sync"
+# on = ["timer.fired"]
+# match = { "timer.name" = "nightly-sync" }
+# run = { default = ["my-script"] }

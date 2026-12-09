@@ -105,6 +105,7 @@ pub struct Config {
     pub stream: StreamConfig,
     pub connections: Vec<ConnectionConfig>,
     pub hooks: Vec<HookConfig>,
+    pub timers: Vec<TimerConfig>,
 }
 
 /// Shortest allowed polling interval, in seconds.
@@ -324,6 +325,64 @@ impl MatchValue {
     }
 }
 
+/// Fires a transient `timer.fired` event every `every`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TimerConfig {
+    /// Unique, [a-z0-9-]+.
+    pub name: String,
+    /// Interval such as "90s", "5m" or "1h30m"; see `parse_every`.
+    pub every: String,
+    pub enabled: bool,
+    /// Fire one late tick after a missed slot (sleep, app off) instead of skipping it.
+    pub fire_on_wake: bool,
+}
+
+impl Default for TimerConfig {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            every: String::new(),
+            enabled: true,
+            fire_on_wake: false,
+        }
+    }
+}
+
+impl TimerConfig {
+    pub fn interval(&self) -> Option<std::time::Duration> {
+        parse_every(&self.every)
+    }
+}
+
+/// Parses `(d+h)?(d+m)?(d+s)?` (at least one part, lowercase, no spaces). Bounds are not checked.
+pub fn parse_every(s: &str) -> Option<std::time::Duration> {
+    let mut rest = s;
+    let mut total: u64 = 0;
+    let mut last_rank = 0;
+    if s.is_empty() {
+        return None;
+    }
+    while !rest.is_empty() {
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        let (num, tail) = rest.split_at(digits);
+        let mut chars = tail.chars();
+        let (rank, mult) = match chars.next()? {
+            'h' => (1, 3600),
+            'm' => (2, 60),
+            's' => (3, 1),
+            _ => return None,
+        };
+        if digits == 0 || rank <= last_rank {
+            return None;
+        }
+        last_rank = rank;
+        total = total.checked_add(num.parse::<u64>().ok()?.checked_mul(mult)?)?;
+        rest = chars.as_str();
+    }
+    Some(std::time::Duration::from_secs(total))
+}
+
 pub type MatchTable = BTreeMap<String, MatchValue>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -539,6 +598,40 @@ impl Config {
                 check_globs(&mut errs, &format!("{at}.match.{key}"), value.patterns());
             }
         }
+        let mut seen_timers: Vec<&str> = Vec::new();
+        for (i, t) in self.timers.iter().enumerate() {
+            let name_ok = !t.name.is_empty()
+                && t.name
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+            if !name_ok {
+                errs.push(ConfigError::new(
+                    format!("timers[{i}].name"),
+                    format!("'{}' must match [a-z0-9-]+", t.name),
+                ));
+            } else if seen_timers.contains(&t.name.as_str()) {
+                errs.push(ConfigError::new(
+                    format!("timers[{i}].name"),
+                    format!("duplicate timer name '{}'", t.name),
+                ));
+            } else {
+                seen_timers.push(&t.name);
+            }
+            let at = format!("timers[{i}].every");
+            match t.interval() {
+                None => errs.push(ConfigError::new(
+                    at,
+                    format!("'{}' is not an interval like 90s, 5m or 1h30m", t.every),
+                )),
+                Some(d) if !(MIN_POLL_SECS..=MAX_POLL_SECS).contains(&d.as_secs()) => {
+                    errs.push(ConfigError::new(
+                        at,
+                        "must be between 15 seconds and 24 hours",
+                    ));
+                }
+                Some(_) => {}
+            }
+        }
         errs
     }
 }
@@ -749,7 +842,9 @@ releases = 15
         let cfg = Config::from_toml_str(&out.join("\n")).expect("examples valid");
         assert_eq!(cfg.connections.len(), 2);
         assert!(cfg.connections[1].settings.contains_key("organization"));
-        assert_eq!(cfg.hooks.len(), 2);
+        assert_eq!(cfg.hooks.len(), 3);
+        assert_eq!(cfg.timers.len(), 1);
+        assert_eq!(cfg.timers[0].name, "nightly-sync");
         assert_eq!(cfg.notify.levels["pr"], "pane");
         assert_eq!(cfg.notify.group["approval"], "ignore");
         assert_eq!(cfg.notify.rules.len(), 1);
@@ -1020,6 +1115,110 @@ provider = "fake"
                 "connections[0].provider",
                 "connections[0].bots",
                 "connections[2].id"
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_every_accepts_the_grammar() {
+        for (s, secs) in [
+            ("15s", 15),
+            ("90s", 90),
+            ("5m", 300),
+            ("1h30m", 5400),
+            ("2h", 7200),
+            ("1m30s", 90),
+            ("1h0m5s", 3605),
+        ] {
+            assert_eq!(
+                parse_every(s),
+                Some(std::time::Duration::from_secs(secs)),
+                "{s}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_every_rejects_everything_else() {
+        for s in [
+            "",
+            "5",
+            "m",
+            "5M",
+            "5 m",
+            "1m1h",
+            "1h1h",
+            "-5m",
+            "1.5h",
+            "99999999999999999999s",
+            "18446744073709551615h",
+        ] {
+            assert_eq!(parse_every(s), None, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn timer_defaults_and_unknown_keys() {
+        let cfg = Config::from_toml_str(
+            "[[timers]]
+name = \"a\"
+every = \"5m\"
+",
+        )
+        .unwrap();
+        let t = &cfg.timers[0];
+        assert!(t.enabled && !t.fire_on_wake);
+        assert_eq!(t.interval(), Some(std::time::Duration::from_secs(300)));
+        assert!(
+            Config::from_toml_str(
+                "[[timers]]
+name = \"a\"
+every = \"5m\"
+fire_on_wak = true
+"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn rejects_bad_timers_including_disabled_ones() {
+        let errs = Config::from_toml_str(
+            r#"
+[[timers]]
+name = "Bad Name"
+every = "5m"
+[[timers]]
+name = "a"
+every = "5m"
+[[timers]]
+name = "a"
+every = "soon"
+enabled = false
+[[timers]]
+name = "b"
+every = "14s"
+[[timers]]
+name = "c"
+every = "25h"
+"#,
+        )
+        .expect_err("should be rejected");
+        let got: Vec<(&str, &str)> = errs
+            .iter()
+            .map(|e| (e.path.as_str(), e.message.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("timers[0].name", "'Bad Name' must match [a-z0-9-]+"),
+                ("timers[2].name", "duplicate timer name 'a'"),
+                (
+                    "timers[2].every",
+                    "'soon' is not an interval like 90s, 5m or 1h30m"
+                ),
+                ("timers[3].every", "must be between 15 seconds and 24 hours"),
+                ("timers[4].every", "must be between 15 seconds and 24 hours"),
             ]
         );
     }

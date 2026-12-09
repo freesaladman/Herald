@@ -174,7 +174,7 @@ Notification levels decide what an event does. Each event gets one level when He
 | `pane` | pane, hooks and stream; no toast or sound, and it does not bump the tray or unviewed count |
 | `ignore` | stored in `herald.db` only (see `herald events`); no pane row, hook or stream delivery |
 
-Levels are set per category, the event type prefix: `pr`, `branch`, `run`, `release`, `deploy`, `approval` and `issue`. The system types `auth.failed`, `source.disabled`, `catchup.summary` and `record.activated` are not configurable.
+Levels are set per category, the event type prefix: `pr`, `branch`, `run`, `release`, `deploy`, `approval` and `issue`. The system types `auth.failed`, `source.disabled`, `catchup.summary`, `record.activated` and `timer.fired` are not configurable.
 
 ```toml
 [notify]
@@ -233,7 +233,7 @@ level = "pane"
 - Rules are checked in file order. The first match sets the level and overrides the connection, group and global lookup. An event no rule matches uses that lookup unchanged.
 - `on` is a list of event type globs (required). `level` is `alert`, `pane` or `ignore` (required). `match` is optional and works as in [Hooks](#hooks): dotted camelCase event JSON paths, glob values, case-insensitive, a list means any of, bools and numbers are compared as text, and a missing or null path never matches.
 - `actor.kind` is the classified actor: `me`, `human`, `bot` or `system`. The [Event reference](#event-reference) lists every path, `data` key and value set you can match on; [Testing a rule](#testing-a-rule) shows how to try a rule with `herald emit-test`.
-- The system types `auth.failed`, `source.disabled`, `catchup.summary` and `record.activated` ignore rules. With every category set to `ignore`, the first three still alert.
+- The system types `auth.failed`, `source.disabled`, `catchup.summary`, `record.activated` and `timer.fired` ignore rules. With every category set to `ignore`, `auth.failed`, `source.disabled` and `catchup.summary` still alert.
 - The own and bot cap applies after a rule: a bot reply matched as `alert` lands in the pane, and your own actions never toast or show in the pane. Hooks run for `alert` and `pane`, not `ignore`.
 - Rules are global. For one connection use `match = { "connection.id" = "..." }`; `notify.rules` under a connection is a config error. An unknown key in a rule is a parse error.
 - A policy whose first observed state is already a failure has no `previousState`, so a rule on `data.previousState` does not match it.
@@ -262,9 +262,9 @@ Event types and default severity (severity drives the card colour and toast dura
 | `issue.new`, `issue.regressed` with `issue.level` `error` | warn |
 | `catchup.summary` | highest severity among the summarised events |
 
-Other types: `issue.new` and `issue.regressed` at any other level (info), `pr.created`, `pr.published`, `pr.abandoned`, `pr.reactivated`, `pr.iteration.pushed`, `pr.reviewer.added`, `pr.reviewer.removed`, `pr.votes.reset`, `pr.comment.added`, `pr.comment.replied`, `pr.thread.status.changed`, `pr.autocomplete.set`, `pr.autocomplete.cancelled`, `branch.created`, `branch.pushed`, `branch.forcepushed`, `branch.deleted`, `release.created`, `deploy.started`, `approval.completed`, `record.activated` (fired when you click a pane record; never alerts or shows in the pane).
+Other types: `issue.new` and `issue.regressed` at any other level (info), `pr.created`, `pr.published`, `pr.abandoned`, `pr.reactivated`, `pr.iteration.pushed`, `pr.reviewer.added`, `pr.reviewer.removed`, `pr.votes.reset`, `pr.comment.added`, `pr.comment.replied`, `pr.thread.status.changed`, `pr.autocomplete.set`, `pr.autocomplete.cancelled`, `branch.created`, `branch.pushed`, `branch.forcepushed`, `branch.deleted`, `release.created`, `deploy.started`, `approval.completed`, `record.activated` (fired when you click a pane record; never alerts or shows in the pane), `timer.fired` (fired by a `[[timers]]` entry; see [Timers](#timers); never alerts or shows in the pane).
 
-Types starting `run.`, `release.`, `deploy.`, `approval.`, plus `issue.new`, `issue.regressed`, `pr.policy.changed`, `pr.conflicts.*`, `pr.rereview.needed`, `catchup.summary`, `auth.failed` and `source.disabled`, have actor kind `system`.
+Types starting `run.`, `release.`, `deploy.`, `approval.`, plus `issue.new`, `issue.regressed`, `pr.policy.changed`, `pr.conflicts.*`, `pr.rereview.needed`, `catchup.summary`, `auth.failed`, `source.disabled` and `timer.fired`, have actor kind `system`.
 
 ## Config reference
 
@@ -289,6 +289,7 @@ All keys are snake_case TOML. Every section is optional; the defaults are below 
 | `local.scan_roots` | `[]` | folders searched for local clones and worktrees |
 | `local.scan_depth` | 2 | how deep below each root to look |
 | `stream.port` | 0 | stream port; 0 picks a free one (see Stream) |
+| `timers[]` | none | scheduled `timer.fired` events; see [Timers](#timers) |
 
 The old `alerts.mute_types` and `roles.group_reviewer.alert_types` keys are ignored with a warning in the log; use `[notify]` instead. An unknown category or a level other than `alert`, `pane` or `ignore` is a config error, as is a rule with a missing or empty `on`, a bad glob, a missing or unknown `level`, or rules under a connection.
 
@@ -333,6 +334,42 @@ A `poll now` still polls every source once. The PR sources share a short-lived t
 `[[connections]]` keys: `id`, `provider`, `enabled` (default true), `auth.method` (`pat` or `azcli` for ado, `token` for sentry), `bots` (globs), `notify` (per-connection levels, see above), and provider keys: for ado `organization` (required) and `projects` (names; empty = all); for sentry `organization` (slug, required), `base_url` (default `https://sentry.io`), `projects` (slugs; empty = all), `environments` (empty = all), `exclude_tags` (`key:value` entries; issues with any of these tags are skipped) and `min_level` (default `error`).
 
 Globs (`bots`, hook `on` and `match`) are case-insensitive, with `\` literal (so `Build\*` works the same on every OS).
+
+## Timers
+
+A timer fires a `timer.fired` event on a fixed interval, so a [hook](#hooks) can run on a schedule.
+
+```toml
+[[timers]]
+name = "nightly-sync"
+every = "5m"
+# enabled = true
+# fire_on_wake = false
+
+[[hooks]]
+name = "run-nightly-sync"
+on = ["timer.fired"]
+match = { "timer.name" = "nightly-sync" }
+run = { default = ["my-script"] }
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `name` | required | unique; lowercase letters, digits and dashes |
+| `every` | required | interval, from `15s` to `24h`: hours, minutes and seconds in that order, each optional but at least one, no spaces, e.g. `90s`, `5m`, `1h30m`, `2h` |
+| `enabled` | true | `false` keeps the entry but never fires it |
+| `fire_on_wake` | false | fire one late tick for a slot missed while Herald was off or the machine asleep (see below) |
+
+- Timers are hot-reloaded with the config. A bad `name` or `every`, or a duplicate `name`, is a config error, also on a disabled timer.
+- A timer event is transient: it has no `seq`, is not stored, and goes live to hooks and the stream (`herald tail` shows it marked `[pane]`). It never toasts and never shows in the pane, and `[notify]` levels and rules do not apply to it.
+- Event fields: `timer.name`, `timer.every`, `timer.late`; actor kind `system` (display name `Herald`); connection id and provider `app`; subject key `timer:<name>`.
+- Slots stay on a fixed grid. The last slot is kept per timer, so the schedule survives restarts. A new timer's first tick comes one interval after Herald first sees it.
+- Missed slots (app off, sleep, hibernate) are skipped by default: the timer waits for its next slot. A tick up to a minute after its slot (or one interval, if that is shorter) still counts as on time. A timer whose slot is regularly missed never fires; a daily timer on a laptop that is usually asleep at that hour is the typical case.
+- With `fire_on_wake = true`, a missed slot fires once when Herald is running again, with `timer.late = true`. Several missed slots still fire one tick, never a burst.
+- After start, the first tick waits for the start-up catch-up to finish, at most about 3 minutes, so a hook does not run while Herald is still catching up.
+- If the clock moves back by more than one interval, the timer re-bases: its next tick is one interval after the change. A smaller jump back just delays the pending tick.
+- Renaming or removing a timer leaves a harmless `timer.last:<name>` row in `herald.db`.
+- Hooks on `timer.fired` follow the same [safety rules](#hook-safety) as any other. `timer.name` and `timer.every` come from your own config, but keep the program a literal and the `match` narrow.
 
 ## Hooks
 
@@ -441,7 +478,7 @@ Every event is one JSON object with camelCase keys (hook stdin, the stream, `her
 | `alert`, `level` | bool, string | `level` is `alert`, `pane` or `ignore`; `alert` is true only for `alert` |
 | `viaGroup` | bool | the event reached you only through a group |
 | `title`, `subtitle`, `url`, `subjectKey` | strings | `subtitle` and `url` can be `null`; `subjectKey` groups events about one subject, e.g. `<connection>:pr:<repoId>:<prId>` |
-| `repo`, `pr`, `branch`, `run`, `deployment`, `comment`, `approval`, `issue`, `local` | object or `null` | the refs below |
+| `repo`, `pr`, `branch`, `run`, `deployment`, `comment`, `approval`, `issue`, `local`, `timer` | object or `null` | the refs below |
 | `data` | object or `null` | per-type keys below |
 
 ### Refs
@@ -457,6 +494,7 @@ Every event is one JSON object with camelCase keys (hook stdin, the stream, `her
 | `approval` | `id`, `kind`, `stage`, `status` |
 | `issue` | `id`, `shortId`, `project` (project slug), `level`, `priority` (can be `null`), `culprit` (can be `null`), `status`, `substatus` (can be `null`), `firstSeenUtc`, `lastSeenUtc` (RFC 3339 UTC), `count`, `userCount` (numbers) |
 | `local` | `repoPath`, `worktreePath` (either can be `null`); added by Herald when a local clone matches `repo` (see `local.scan_roots`), never by the provider |
+| `timer` | `name`, `every` (the interval as written in the config), `late` (bool; true only for a `fire_on_wake` tick fired for a missed slot, not for an on-time tick inside the grace; see [Timers](#timers)); only on `timer.fired` |
 
 All ids are strings except `pr.id`.
 
@@ -533,7 +571,7 @@ All of these have actor kind `system` and no `data`.
 
 ### System events
 
-Actor kind is `system` (display name `Herald`), except `record.activated`. These four types are not configurable and ignore level rules.
+Actor kind is `system` (display name `Herald`), except `record.activated`. These five types are not configurable and ignore level rules.
 
 | Type | `data` | Emitted when |
 | --- | --- | --- |
@@ -541,6 +579,7 @@ Actor kind is `system` (display name `Herald`), except `record.activated`. These
 | `source.disabled` | `source` (the polling source: `pr_lifecycle`, `pr_discovery`, `pr_reviews`, `pr_threads`, `pr_policies`, `branches`, `pipelines`, `releases`, `issues`), `reason` (provider message) | A source was refused access (forbidden) and is switched off |
 | `catchup.summary` | `counts` (object, event type to count), `total` (number), `sinceUtc` (RFC 3339), `top` (ids of up to 5 events with severity warn or higher, most severe first) | End of a catch-up; counts only alert-level events. `severity` is the highest among them. Subject key is `app` |
 | `record.activated` | `originalId`, `originalType` | You opened a pane record. Copies `url`, `title`, `repo`, `pr`, `branch`, `run`, `deployment`, `local`, `test` and `issue` from the original; actor kind `me`; level `pane` and never shown in the pane. Use it to run an `open-url` hook |
+| `timer.fired` | none (see the `timer` ref) | A `[[timers]]` entry reached its slot; see [Timers](#timers). Connection id and provider `app`, subject key `timer:<name>`, title `Timer <name>`. Level `pane`, transient (no `seq`, not stored), never shown in the pane |
 
 ### Testing a rule
 
@@ -585,7 +624,7 @@ Server to client: `{"type":"event","event":{...}}`, `{"type":"ok"}`, `{"type":"e
 
 ### Replay
 
-Every stored event has a `seq`: strictly increasing, never reused (also after pruning), but with possible gaps, so do not assume it is dense. Events are sent live in seq order. Replay and live delivery skip `ignore`-level events; a client that fetches by seq (for example `herald events --after X`) may see stored ignore rows and can filter on `level`. Transient events (for example `record.activated`) are not stored, have no `seq` and are always forwarded live.
+Every stored event has a `seq`: strictly increasing, never reused (also after pruning), but with possible gaps, so do not assume it is dense. Events are sent live in seq order. Replay and live delivery skip `ignore`-level events; a client that fetches by seq (for example `herald events --after X`) may see stored ignore rows and can filter on `level`. Transient events (`record.activated`, `timer.fired`) are not stored, have no `seq` and are always forwarded live.
 
 The `ok` reply to every `subscribe` carries `latestSeq` (0 when the store is empty), `oldestSeq` (`null` when empty) and `storeId` (identifies the database; it changes if the database is recreated). Remember the highest `seq` you processed and the `storeId`; after a reconnect, send `afterSeq` with that value:
 

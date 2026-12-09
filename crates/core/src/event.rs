@@ -40,6 +40,8 @@ pub struct Event {
     pub approval: Option<ApprovalRef>,
     #[serde(default)]
     pub issue: Option<IssueRef>,
+    #[serde(default)]
+    pub timer: Option<TimerRef>,
     pub local: Option<LocalPaths>,
     /// Provider extras plus the pinned per-type keys; `Null` when none.
     #[serde(default)]
@@ -92,6 +94,7 @@ impl Event {
             comment: None,
             approval: None,
             issue: None,
+            timer: None,
             local: None,
             data: serde_json::Value::Null,
             seq: None,
@@ -108,6 +111,7 @@ impl Event {
         self.level != Level::Ignore
             && self.actor.kind != ActorKind::Me
             && self.event_type != event_types::RECORD_ACTIVATED
+            && self.event_type != event_types::TIMER_FIRED
     }
 }
 
@@ -301,6 +305,17 @@ pub struct CommentRef {
     pub thread_status: String,
 }
 
+/// The timer behind a `timer.fired` event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimerRef {
+    pub name: String,
+    /// The configured interval string.
+    pub every: String,
+    /// True for a tick fired after a missed slot.
+    pub late: bool,
+}
+
 /// An issue in an error tracker.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -379,14 +394,15 @@ pub mod event_types {
     pub const AUTH_FAILED: &str = "auth.failed";
     pub const SOURCE_DISABLED: &str = "source.disabled";
     pub const RECORD_ACTIVATED: &str = "record.activated";
+    pub const TIMER_FIRED: &str = "timer.fired";
 
     /// True for system-originated types (the classifier forces actor kind System):
     /// run.*, release.*, deploy.*, approval.*, pr.policy.changed, pr.conflicts.*,
     /// pr.rereview.needed, issue.new, issue.regressed, catchup.summary, auth.failed,
-    /// source.disabled. Issue types are listed exactly: future ones may have human actors.
+    /// source.disabled, timer.fired. Issue types are listed exactly: future ones may have human actors.
     pub fn is_system_type(t: &str) -> bool {
         const PREFIXES: [&str; 5] = ["run.", "release.", "deploy.", "approval.", "pr.conflicts."];
-        const EXACT: [&str; 7] = [
+        const EXACT: [&str; 8] = [
             PR_POLICY_CHANGED,
             PR_REREVIEW_NEEDED,
             ISSUE_NEW,
@@ -394,6 +410,7 @@ pub mod event_types {
             CATCHUP_SUMMARY,
             AUTH_FAILED,
             SOURCE_DISABLED,
+            TIMER_FIRED,
         ];
         PREFIXES.iter().any(|p| t.starts_with(p)) || EXACT.contains(&t)
     }
@@ -422,6 +439,9 @@ pub mod subject {
     }
     pub fn connection(c: &str) -> String {
         format!("{c}:connection")
+    }
+    pub fn timer(name: &str) -> String {
+        format!("timer:{name}")
     }
 }
 
@@ -554,6 +574,9 @@ pub mod ids {
     }
     pub fn approval(c: &str, kind: &str, approval_id: &str, status: &str) -> String {
         format!("{c}:approval:{kind}:{approval_id}:{status}")
+    }
+    pub fn timer(name: &str, due: DateTime<Utc>) -> String {
+        format!("timer:{name}:{}", due.timestamp_millis())
     }
     pub fn auth_failed(c: &str, detected: DateTime<Utc>) -> String {
         format!("{c}:auth:failed:{}", detected.timestamp_millis())
@@ -719,6 +742,37 @@ mod tests {
     }
 
     #[test]
+    fn timer_ref_round_trips_and_old_json_without_it_deserializes() {
+        let mut e = full_event();
+        e.timer = Some(TimerRef {
+            name: "nightly-sync".into(),
+            every: "5m".into(),
+            late: true,
+        });
+        let mut v = serde_json::to_value(&e).unwrap();
+        assert_eq!(
+            v["timer"],
+            serde_json::json!({ "name": "nightly-sync", "every": "5m", "late": true })
+        );
+        let back: Event = serde_json::from_value(v.clone()).unwrap();
+        assert_eq!(back, e);
+
+        v.as_object_mut().unwrap().remove("timer");
+        let old: Event = serde_json::from_value(v).unwrap();
+        assert_eq!(old.timer, None);
+    }
+
+    #[test]
+    fn timer_subject_and_id_formats() {
+        let due = Utc.with_ymd_and_hms(2026, 11, 20, 17, 52, 29).unwrap();
+        assert_eq!(subject::timer("nightly-sync"), "timer:nightly-sync");
+        assert_eq!(
+            ids::timer("nightly-sync", due),
+            format!("timer:nightly-sync:{}", due.timestamp_millis())
+        );
+    }
+
+    #[test]
     fn issue_subject_and_category_keys() {
         assert_eq!(subject::issue("c", "77"), "c:issue:77");
         assert_eq!(Category::Issue.key(), "issue");
@@ -820,6 +874,8 @@ mod tests {
         assert!(!e.in_pane());
         e.actor.kind = ActorKind::Human;
         e.event_type = event_types::RECORD_ACTIVATED.to_string();
+        assert!(!e.in_pane());
+        e.event_type = event_types::TIMER_FIRED.to_string();
         assert!(!e.in_pane());
     }
 
@@ -1013,6 +1069,7 @@ mod tests {
             CATCHUP_SUMMARY,
             AUTH_FAILED,
             SOURCE_DISABLED,
+            TIMER_FIRED,
         ];
         for s in system {
             assert!(is_system_type(s), "{s}");
@@ -1053,6 +1110,7 @@ mod tests {
             "pr.conflicts.cleared",
             "pr.policy.changed",
             "auth.failed",
+            "timer.fired",
         ] {
             assert!(event_types::is_system_type(s), "{s}");
         }

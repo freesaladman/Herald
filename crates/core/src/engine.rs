@@ -16,6 +16,7 @@ use crate::scheduler::{ConnectionStatus, Scheduler};
 use crate::secrets::{SecretError, SecretStore};
 use crate::store::Store;
 use crate::stream::StreamServer;
+use crate::timers::TimerRunner;
 
 /// Upper bound for a draft connection test, so a hung provider cannot stall the caller.
 const DRAFT_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -78,6 +79,7 @@ pub struct Engine {
     reloads: mpsc::UnboundedSender<Arc<Config>>,
     reload_task: JoinHandle<()>,
     hooks: HookRunner,
+    timers: TimerRunner,
     stream: Arc<tokio::sync::Mutex<StreamSlot>>,
     stream_control_task: JoinHandle<()>,
 }
@@ -234,6 +236,12 @@ impl Engine {
             )
             .await,
         );
+        let timers = TimerRunner::start(
+            bus.clone(),
+            store.clone(),
+            config_tx.subscribe(),
+            scheduler.startup_settled(),
+        );
         let (control_tx, control_rx) = mpsc::unbounded_channel();
         let server = match StreamServer::start(
             bus.clone(),
@@ -279,6 +287,7 @@ impl Engine {
             reloads,
             reload_task,
             hooks,
+            timers,
             stream,
             stream_control_task,
         })
@@ -413,6 +422,7 @@ impl Engine {
     /// Stops every task and waits for them to end.
     pub async fn shutdown(mut self) {
         self.hooks.shutdown().await;
+        self.timers.shutdown().await;
         self.index_task.abort();
         let _ = (&mut self.index_task).await;
         // Closing the channel lets the worker finish a reload in progress, so no
@@ -490,6 +500,40 @@ mod tests {
         assert_eq!(statuses.len(), 1);
         assert_eq!(statuses[0].auth_state, AuthState::Ok);
         assert_eq!(statuses[0].secret_label, "Fake secret");
+        engine.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn timers_config_starts_the_timer_runner() {
+        let mut config = Config::from_toml_str(Config::default_toml()).unwrap();
+        config.timers = vec![crate::config::TimerConfig {
+            name: "nightly-sync".into(),
+            every: "1m".into(),
+            enabled: true,
+            fire_on_wake: false,
+        }];
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: dir.path().join("home"),
+            runtime: dir.path().join("runtime"),
+        };
+        let engine = Engine::start(
+            config,
+            Arc::new(SqliteStore::open_in_memory().unwrap()),
+            Arc::new(ProviderRegistry::new(vec![])),
+            Arc::new(MemorySecretStore::new()),
+            paths,
+        )
+        .await
+        .unwrap();
+        // Ticks follow the wall clock, which paused time does not move; a stored anchor shows the timer started.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let anchor = engine
+            .store()
+            .get_ui_state("timer.last:nightly-sync")
+            .await
+            .unwrap();
+        assert!(anchor.is_some());
         engine.shutdown().await;
     }
 

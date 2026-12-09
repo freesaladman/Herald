@@ -199,11 +199,18 @@ function Labeled({
 
 interface Props {
   editId: string | null;
+  /** The edited connection already has a stored secret (never sent to the UI). */
+  secretStored?: boolean;
   onClose: () => void;
   onSaved: () => void;
 }
 
-export function ConnectionWizard({ editId, onClose, onSaved }: Props) {
+export function ConnectionWizard({
+  editId,
+  secretStored = false,
+  onClose,
+  onSaved,
+}: Props) {
   const editing = editId !== null;
   const [providers, setProviders] = useState<ProviderDescriptor[] | null>(null);
   const [provider, setProvider] = useState<ProviderDescriptor | null>(null);
@@ -219,6 +226,8 @@ export function ConnectionWizard({ editId, onClose, onSaved }: Props) {
   const [enabled, setEnabled] = useState(true);
   const [authMethod, setAuthMethod] = useState("");
   const [secret, setSecret] = useState("");
+  const [replacing, setReplacing] = useState(false);
+  const [savedMethod, setSavedMethod] = useState("");
   const [signInError, setSignInError] = useState<string | null>(null);
   const [signedInAs, setSignedInAs] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -253,6 +262,7 @@ export function ConnectionWizard({ editId, onClose, onSaved }: Props) {
       setEnabled(draft.enabled);
       setBots(draft.bots.join("\n"));
       setAuthMethod(draft.authMethod);
+      setSavedMethod(draft.authMethod);
       setExtra(draft.settings);
       const vals: Record<string, string> = {};
       const sel: Record<string, string[]> = {};
@@ -290,6 +300,9 @@ export function ConnectionWizard({ editId, onClose, onSaved }: Props) {
     (m) => m.id === authMethod,
   );
   const wantsSecret = Boolean(method?.secret);
+  // The stored secret only applies to the method it was saved under.
+  const keepsStored = editing && secretStored && authMethod === savedMethod;
+  const showSecretInput = !keepsStored || replacing;
 
   const fieldError = (f: FieldSpec): string | null => {
     const v = values[f.key] ?? "";
@@ -509,6 +522,7 @@ export function ConnectionWizard({ editId, onClose, onSaved }: Props) {
                     }
                     onChange={() => {
                       setAuthMethod(m.id);
+                      setReplacing(false);
                       if (!m.secret) setSecret("");
                       setSignInError(null);
                     }}
@@ -522,7 +536,25 @@ export function ConnectionWizard({ editId, onClose, onSaved }: Props) {
                 )}
               </div>
             ))}
-            {method?.secret && (
+            {method?.secret && !showSecretInput && (
+              <div className="field">
+                <span>{method.secret.label}</span>
+                <span className="field-help" role="status">
+                  {method.secret.label} saved. It stays as is unless you replace
+                  it.
+                </span>
+                <div>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => setReplacing(true)}
+                  >
+                    Replace {method.secret.label.toLowerCase()}
+                  </button>
+                </div>
+              </div>
+            )}
+            {method?.secret && showSecretInput && (
               <div className="field">
                 <label htmlFor="wiz-secret">{method.secret.label}</label>
                 <input
@@ -531,8 +563,8 @@ export function ConnectionWizard({ editId, onClose, onSaved }: Props) {
                   autoComplete="off"
                   spellCheck={false}
                   placeholder={
-                    editing
-                      ? "Leave empty to keep the stored secret"
+                    keepsStored
+                      ? "Leave empty to keep the saved one"
                       : undefined
                   }
                   aria-describedby={
@@ -569,7 +601,7 @@ export function ConnectionWizard({ editId, onClose, onSaved }: Props) {
                   Back
                 </button>
               )}
-              {signInError && (
+              {(signInError || editing) && (
                 <button
                   type="button"
                   className="btn btn-ghost"

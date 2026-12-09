@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["app/src-tauri", "crates/cli", "crates/core", "crates/provider-ado", "crates/provider-sentry"]
+members = ["app/src-tauri", "crates/cli", "crates/core", "crates/provider-ado", "crates/provider-sentry", "crates/provider-statuspage", "crates/provider-json"]
 
 [workspace.package]
 edition = "2024"
@@ -33,6 +33,7 @@ uuid = { version = "1.29", features = ["v4"] }
 open = "5.4"
 notify = "8.2"
 url = "2.5"
+regex = "1"
 clap = { version = "4.6", features = ["derive"] }
 rpassword = "7.5"
 tauri = { version = "2.12", features = ["tray-icon", "image-png", "macos-private-api"] }

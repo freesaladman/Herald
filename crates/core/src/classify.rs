@@ -169,6 +169,16 @@ fn severity(e: &Event) -> Severity {
         | t::PR_MENTIONED
         | t::DEPLOY_CANCELED
         | t::SOURCE_DISABLED => Warn,
+        t::STATUS_COMPONENT_CHANGED if data_str(e, "to") == Some("operational") => Success,
+        t::STATUS_INCIDENT_OPENED | t::STATUS_INCIDENT_UPDATED | t::STATUS_COMPONENT_CHANGED => {
+            match data_str(e, "impact") {
+                Some("critical" | "major") => Critical,
+                Some("minor") => Warn,
+                _ => Info,
+            }
+        }
+        t::STATUS_INCIDENT_RESOLVED => Success,
+        t::WATCH_MATCHED => Warn,
         t::ISSUE_NEW | t::ISSUE_REGRESSED => match e.issue.as_ref().map(|i| i.level.as_str()) {
             Some("fatal") => Critical,
             Some("error") => Warn,
@@ -661,7 +671,7 @@ provider = \"fake\"
     #[test]
     fn system_types_ignore_notify() {
         let all = [
-            "pr", "branch", "run", "release", "deploy", "approval", "issue",
+            "pr", "branch", "run", "release", "deploy", "approval", "issue", "status", "watch",
         ]
         .map(|k| format!("{k} = \"ignore\""))
         .join("\n");

@@ -940,7 +940,7 @@ notify = { bogus = "alert", pr = "loud", group = { bogus = "pane", deploy = "lou
             .collect();
         let unknown = |k: &str| {
             format!(
-                "unknown category '{k}' (expected pr, branch, run, release, deploy, approval or issue)"
+                "unknown category '{k}' (expected pr, branch, run, release, deploy, approval, issue, status or watch)"
             )
         };
         let bad = |v: &str| format!("'{v}' must be alert, pane or ignore");

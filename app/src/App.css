@@ -9,6 +9,7 @@
   --sev-warn: #f5a524;
   --sev-success: #30a46c;
   --sev-info: #3b82f6;
+  --on-accent: #fff;
   font-family:
     system-ui,
     -apple-system,
@@ -21,6 +22,20 @@
   line-height: 1.4;
   color: var(--text);
   color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #ffffff;
+  --text: #1c2024;
+  --muted: #5f6672;
+  --border: #d9dce3;
+  --hover: #eef0f4;
+  --stripe: #f6f7f9;
+  --sev-critical: #d1242f;
+  --sev-warn: #b86e00;
+  --sev-success: #1a7f4b;
+  --sev-info: #2563eb;
+  color-scheme: light;
 }
 
 * {
@@ -94,7 +109,7 @@ body[data-route="toast"] #root {
 .btn {
   height: 26px;
   padding: 0 10px;
-  color: var(--text);
+  color: var(--on-accent);
   font: inherit;
   background: var(--sev-info);
   border: 1px solid transparent;
@@ -115,6 +130,16 @@ body[data-route="toast"] #root {
 .btn-ghost:hover {
   color: var(--text);
   background: var(--hover);
+}
+
+.select {
+  height: 26px;
+  padding: 0 6px;
+  color: var(--text);
+  font: inherit;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
 }
 
 .badge {

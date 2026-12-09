@@ -717,6 +717,21 @@ pub fn toast_resize(app: AppHandle, height_logical: f64) {
 }
 
 #[tauri::command]
+pub fn get_update_state(app: AppHandle) -> crate::update::UpdateState {
+    crate::update::state(&app)
+}
+
+#[tauri::command]
+pub async fn check_for_updates(app: AppHandle) {
+    crate::update::check_manually(app).await;
+}
+
+#[tauri::command]
+pub fn install_update(app: AppHandle) {
+    crate::update::on_menu(&app);
+}
+
+#[tauri::command]
 pub fn hide_pane(app: AppHandle) {
     windows::hide_pane(&app);
 }

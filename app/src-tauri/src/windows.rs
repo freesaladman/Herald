@@ -168,6 +168,11 @@ pub fn show_pane(app: &AppHandle) {
     let _ = pane.set_focus();
 }
 
+pub fn pane_visible(app: &AppHandle) -> bool {
+    app.get_webview_window(PANE)
+        .is_some_and(|p| p.is_visible().unwrap_or(false))
+}
+
 pub fn hide_pane(app: &AppHandle) {
     if let Some(pane) = app.get_webview_window(PANE) {
         let _ = pane.hide();

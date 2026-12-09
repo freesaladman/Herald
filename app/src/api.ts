@@ -280,8 +280,20 @@ export const toastResize = (heightLogical: number) =>
   call<void>("toast_resize", { heightLogical });
 export const hidePane = () => call<void>("hide_pane");
 
+export interface UpdateState {
+  version: string | null;
+  installing: boolean;
+  checking: boolean;
+  failed: boolean;
+}
+
+export const getUpdateState = () => call<UpdateState>("get_update_state");
+export const checkForUpdates = () => call<void>("check_for_updates");
+export const installUpdate = () => call<void>("install_update");
+
 export const EVENT_UNVIEWED_CHANGED = "herald://unviewed-changed";
 export const EVENT_UI_STATE = "herald://ui-state";
+export const EVENT_UPDATE_STATE = "herald://update-state";
 export const EVENT_TOASTS = "herald://toasts";
 
 export const onUnviewedChanged = (
@@ -290,6 +302,10 @@ export const onUnviewedChanged = (
   listen<number>(EVENT_UNVIEWED_CHANGED, (e) => cb(e.payload));
 export const onUiState = (cb: (state: UiState) => void): Promise<UnlistenFn> =>
   listen<UiState>(EVENT_UI_STATE, (e) => cb(e.payload));
+export const onUpdateState = (
+  cb: (state: UpdateState) => void,
+): Promise<UnlistenFn> =>
+  listen<UpdateState>(EVENT_UPDATE_STATE, (e) => cb(e.payload));
 export const onToasts = (
   cb: (cards: ToastCard[]) => void,
 ): Promise<UnlistenFn> =>

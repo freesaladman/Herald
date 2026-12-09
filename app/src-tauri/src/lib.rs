@@ -438,6 +438,9 @@ pub fn run() {
             commands::list_draft_scopes,
             commands::save_connection,
             commands::remove_connection,
+            commands::get_update_state,
+            commands::check_for_updates,
+            commands::install_update,
         ])
         .setup(move |app| {
             // A tray app: no Dock icon or app menu on macOS.

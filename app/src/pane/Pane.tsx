@@ -289,15 +289,12 @@ export function Pane() {
         </div>
       )}
       {view === "connections" ? (
-        <>
-          <Connections
-            connections={ui?.connections ?? []}
-            secretsNative={ui?.secretsNative ?? true}
-            startWizard={startWizard}
-            onBack={() => setView("records")}
-          />
-          <VersionFooter />
-        </>
+        <Connections
+          connections={ui?.connections ?? []}
+          secretsNative={ui?.secretsNative ?? true}
+          startWizard={startWizard}
+          onBack={() => setView("records")}
+        />
       ) : (
         <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
           {events.length === 0 ? (
@@ -319,6 +316,7 @@ export function Pane() {
           )}
         </div>
       )}
+      <VersionFooter />
     </div>
   );
 }

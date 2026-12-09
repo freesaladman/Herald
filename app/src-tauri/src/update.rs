@@ -427,6 +427,14 @@ mod tests {
     }
 
     #[test]
+    fn updated_from_only_when_a_different_version_was_stored() {
+        assert_eq!(updated_from(None, "1.2.3"), None);
+        assert_eq!(updated_from(Some(""), "1.2.3"), None);
+        assert_eq!(updated_from(Some("1.2.3"), "1.2.3"), None);
+        assert_eq!(updated_from(Some("1.2.2"), "1.2.3"), Some("1.2.2"));
+    }
+
+    #[test]
     fn check_due_after_a_day_or_when_never_checked() {
         let now = Utc::now();
         assert!(check_due(None, now));

@@ -167,10 +167,12 @@ pub enum Category {
     Deploy,
     Approval,
     Issue,
+    Status,
+    Watch,
 }
 
 impl Category {
-    pub const ALL: [Category; 7] = [
+    pub const ALL: [Category; 9] = [
         Category::Pr,
         Category::Branch,
         Category::Run,
@@ -178,6 +180,8 @@ impl Category {
         Category::Deploy,
         Category::Approval,
         Category::Issue,
+        Category::Status,
+        Category::Watch,
     ];
 
     pub fn key(self) -> &'static str {
@@ -189,6 +193,8 @@ impl Category {
             Category::Deploy => "deploy",
             Category::Approval => "approval",
             Category::Issue => "issue",
+            Category::Status => "status",
+            Category::Watch => "watch",
         }
     }
 
@@ -390,6 +396,12 @@ pub mod event_types {
     pub const APPROVAL_COMPLETED: &str = "approval.completed";
     pub const ISSUE_NEW: &str = "issue.new";
     pub const ISSUE_REGRESSED: &str = "issue.regressed";
+    pub const STATUS_INCIDENT_OPENED: &str = "status.incident.opened";
+    pub const STATUS_INCIDENT_UPDATED: &str = "status.incident.updated";
+    pub const STATUS_INCIDENT_RESOLVED: &str = "status.incident.resolved";
+    pub const STATUS_COMPONENT_CHANGED: &str = "status.component.changed";
+    pub const WATCH_CHANGED: &str = "watch.changed";
+    pub const WATCH_MATCHED: &str = "watch.matched";
     pub const CATCHUP_SUMMARY: &str = "catchup.summary";
     pub const AUTH_FAILED: &str = "auth.failed";
     pub const SOURCE_DISABLED: &str = "source.disabled";
@@ -401,7 +413,15 @@ pub mod event_types {
     /// pr.rereview.needed, issue.new, issue.regressed, catchup.summary, auth.failed,
     /// source.disabled, timer.fired. Issue types are listed exactly: future ones may have human actors.
     pub fn is_system_type(t: &str) -> bool {
-        const PREFIXES: [&str; 5] = ["run.", "release.", "deploy.", "approval.", "pr.conflicts."];
+        const PREFIXES: [&str; 7] = [
+            "run.",
+            "release.",
+            "deploy.",
+            "approval.",
+            "pr.conflicts.",
+            "status.",
+            "watch.",
+        ];
         const EXACT: [&str; 8] = [
             PR_POLICY_CHANGED,
             PR_REREVIEW_NEEDED,
@@ -442,6 +462,15 @@ pub mod subject {
     }
     pub fn timer(name: &str) -> String {
         format!("timer:{name}")
+    }
+    pub fn status_incident(c: &str, incident_id: &str) -> String {
+        format!("{c}:status:incident:{incident_id}")
+    }
+    pub fn status_component(c: &str, component_id: &str) -> String {
+        format!("{c}:status:component:{component_id}")
+    }
+    pub fn watch(c: &str) -> String {
+        format!("{c}:watch")
     }
 }
 
@@ -571,6 +600,25 @@ pub mod ids {
     }
     pub fn issue_regressed(c: &str, issue_id: &str, at: DateTime<Utc>) -> String {
         format!("{c}:issue:{issue_id}:regressed:{}", iso(at))
+    }
+    /// `update_id` is the incident update (or the incident status when none), so each
+    /// step of an incident is its own event.
+    pub fn status_incident(c: &str, incident_id: &str, step: &str, update_id: &str) -> String {
+        format!("{c}:status:incident:{incident_id}:{step}:{update_id}")
+    }
+    pub fn status_component(
+        c: &str,
+        component_id: &str,
+        status: &str,
+        at: DateTime<Utc>,
+    ) -> String {
+        format!(
+            "{c}:status:component:{component_id}:{status}:{}",
+            at.timestamp_millis()
+        )
+    }
+    pub fn watch(c: &str, kind: &str, at: DateTime<Utc>) -> String {
+        format!("{c}:watch:{kind}:{}", at.timestamp_millis())
     }
     pub fn approval(c: &str, kind: &str, approval_id: &str, status: &str) -> String {
         format!("{c}:approval:{kind}:{approval_id}:{status}")

@@ -8,6 +8,7 @@ import {
   type AuthState,
   type ConnectionStatus,
 } from "../api";
+import { ThemeSetting } from "./ThemeSetting";
 import { ConnectionWizard, errorMessage, useEscape } from "./ConnectionWizard";
 
 const CONFIRM_MS = 3000;
@@ -145,7 +146,7 @@ function ConnectionCard({
             fontSize: 11,
             padding: "0 6px",
             borderRadius: 8,
-            color: "#fff",
+            color: "var(--on-accent)",
             background: stateColor[c.authState],
           }}
         >
@@ -282,6 +283,7 @@ export function Connections({
           </button>
         </div>
       )}
+      <ThemeSetting />
       <div className="row">
         <strong>Connections</strong>
         <span style={{ flex: 1 }} />

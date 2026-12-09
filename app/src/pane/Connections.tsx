@@ -263,6 +263,9 @@ export function Connections({
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
         <ConnectionWizard
           editId={wizard.editId}
+          secretStored={
+            shown.find((c) => c.id === wizard.editId)?.authState !== "missing"
+          }
           onClose={() => setWizard(null)}
           onSaved={() => {
             setWizard(null);

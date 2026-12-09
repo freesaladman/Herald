@@ -402,9 +402,8 @@ describe("ConnectionWizard edit", () => {
       ((await screen.findByLabelText(/Organization/)) as HTMLInputElement)
         .value,
     ).toBe("acme");
-    expect(
-      (screen.getByLabelText("Token") as HTMLInputElement).placeholder,
-    ).toBe("Leave empty to keep the stored secret");
+    expect(screen.queryByLabelText("Token")).toBeNull();
+    expect(screen.getByText(/Token saved/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
 
     await click("Test and continue");
@@ -413,6 +412,33 @@ describe("ConnectionWizard edit", () => {
       secret: null,
       originalId: "work",
     });
+  });
+
+  it("replaces a saved token only when asked", async () => {
+    const calls = setup(() => undefined, [existing]);
+    await click("Edit");
+    await screen.findByLabelText(/Organization/);
+    await click("Replace token");
+    await userEvent.type(screen.getByLabelText("Token"), "newtok");
+    await click("Test and continue");
+    await screen.findByLabelText("Name");
+    expect(find("test_draft_connection", calls)?.args).toMatchObject({
+      secret: "newtok",
+      originalId: "work",
+    });
+  });
+
+  it("asks for a token when none is stored and lets edits skip the test", async () => {
+    const calls = setup(
+      () => undefined,
+      [{ ...existing, authState: "missing" }],
+    );
+    await click("Edit");
+    await screen.findByLabelText("Token");
+    expect(screen.queryByText(/Token saved/)).toBeNull();
+    await click("Continue without testing");
+    await screen.findByLabelText("Name");
+    expect(find("test_draft_connection", calls)).toBeUndefined();
   });
 
   it("pre-ticks saved scopes, marks missing ones, keeps bots and hand-added settings", async () => {

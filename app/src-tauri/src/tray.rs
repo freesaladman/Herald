@@ -264,6 +264,8 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
             }
         }
         #[cfg(desktop)]
+        "check_update" => crate::update::on_check_menu(app),
+        #[cfg(desktop)]
         "update" => crate::update::on_menu(app),
         "quit" => crate::request_quit(app),
         _ => {}
@@ -332,6 +334,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
             &item("config_folder", "Open config folder", true)?,
             &item("reload", "Reload config", true)?,
             &item("poll", "Poll now", true)?,
+            &item("check_update", "Check for updates", true)?,
             &PredefinedMenuItem::separator(app)?,
             &item("quit", "Quit", true)?,
         ],

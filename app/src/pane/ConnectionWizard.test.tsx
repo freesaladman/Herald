@@ -507,3 +507,29 @@ describe("ConnectionWizard dialogs", () => {
     expect(paneHandler).not.toHaveBeenCalled();
   });
 });
+
+describe("Connection wizard header", () => {
+  const head = () => screen.getByRole("heading", { level: 2 }).textContent;
+
+  it("shows new connection on open", async () => {
+    setup();
+    await click("Add connection");
+    await screen.findByRole("button", { name: "Azure DevOps" });
+    expect(head()).toBe("new connection");
+  });
+
+  it("shows the connection id when editing", async () => {
+    setup(() => undefined, [existing]);
+    await click("Edit");
+    await screen.findByLabelText(/Organization/);
+    expect(head()).toBe("edit work connection");
+  });
+
+  it("returns to the list from Back to connections", async () => {
+    setup();
+    await click("Add connection");
+    await screen.findByRole("button", { name: "Azure DevOps" });
+    await click("Back to connections");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});

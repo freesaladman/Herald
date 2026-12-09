@@ -50,10 +50,10 @@ const rowButton: CSSProperties = {
   alignItems: "stretch",
   flex: 1,
   minWidth: 0,
-  minHeight: 36,
+  minHeight: 42,
   padding: 0,
   font: "inherit",
-  color: "var(--text)",
+  color: "var(--strong)",
   textAlign: "left",
   background: "transparent",
   border: 0,
@@ -61,7 +61,7 @@ const rowButton: CSSProperties = {
 };
 
 const dismissButton: CSSProperties = {
-  width: 28,
+  width: 32,
   padding: 0,
   font: "inherit",
   color: "var(--muted)",

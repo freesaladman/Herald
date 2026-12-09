@@ -45,6 +45,10 @@ Or download the `.dmg` for your Mac (`aarch64` for Apple Silicon, `x64` for Inte
 
 To uninstall, quit Herald from its menu and delete `Herald.app` and the `~/.local/bin/herald` link.
 
+### Updates
+
+Herald checks GitHub releases once a day. When a newer version is out it shows one toast that day, and the tray menu gets an "Update to vX.Y.Z" item that downloads, verifies and installs it, then relaunches. Versions after 0.1.7 update themselves; for 0.1.7 or older, run the install script again. A running `herald` CLI such as `herald tail` can block the update on Windows, so close it first.
+
 ### Build from source
 
 Prerequisites: Rust (stable), Node and npm. On Windows also MSVC Build Tools with the "Desktop development with C++" workload and the WebView2 runtime (ships with Windows 11); on macOS the Xcode command line tools.
@@ -56,7 +60,7 @@ npm run tauri build -- --config src-tauri/tauri.bundle.conf.json          # Wind
 npm run tauri build -- --config src-tauri/tauri.bundle.macos.conf.json    # macOS: .app and .dmg
 ```
 
-Output lands under `target/release/bundle/` (`nsis/`, or `macos/` and `dmg/`).
+Output lands under `target/release/bundle/` (`nsis/`, or `macos/` and `dmg/`). These local builds are unchanged by updates: signed updater artifacts are produced only by the release workflow, so no signing key is needed locally.
 
 The app identifier is `com.freesaladman.herald`.
 
@@ -671,7 +675,7 @@ Known limitations:
 - The PAT scope for YAML pipeline approvals is unconfirmed (see First run).
 - The exact property names ADO uses for a removed reviewer (`CodeReviewReviewersUpdatedRemovedIdentity`) and for reset-all-votes system threads are unconfirmed; those events may be missing or partial.
 - Windows Job Object assignment happens just after a child starts, so a grandchild spawned in that instant can escape it.
-- No updater; no history viewer.
+- No history viewer.
 
 ## License
 

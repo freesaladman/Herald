@@ -3,6 +3,9 @@ import ReactDOM from "react-dom/client";
 import "./App.css";
 import { Pane } from "./pane/Pane";
 import { Toast } from "./toast/Toast";
+import { initTheme } from "./theme";
+
+initTheme();
 
 type Route = "toast" | "pane";
 

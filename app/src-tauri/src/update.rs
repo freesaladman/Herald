@@ -32,6 +32,8 @@ pub struct UpdateChecker {
     pending: Mutex<Option<Pending>>,
     item: Mutex<Option<MenuItem<tauri::Wry>>>,
     installing: AtomicBool,
+    /// A manual check is running; extra clicks are ignored.
+    checking: AtomicBool,
     /// Set by the updater's exit hook: the app is already shut down, so a failure must restart.
     torn_down: Arc<AtomicBool>,
 }
@@ -43,6 +45,7 @@ impl UpdateChecker {
             pending: Mutex::new(None),
             item: Mutex::new(None),
             installing: AtomicBool::new(false),
+            checking: AtomicBool::new(false),
             torn_down: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -72,9 +75,40 @@ fn check_due(last: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
     last.is_none_or(|t| now - t >= CHECK_EVERY)
 }
 
-/// Only a real answer counts; errors, including ReleaseNotFound, are retried next tick.
-fn check_answered<T>(result: &Result<T, UpdaterError>) -> bool {
-    result.is_ok()
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Outcome {
+    Available(String),
+    UpToDate,
+    /// Errors, including ReleaseNotFound, are retried next tick.
+    Failed,
+}
+
+impl Outcome {
+    /// Only a real answer counts.
+    fn answered(&self) -> bool {
+        !matches!(self, Self::Failed)
+    }
+}
+
+/// Toast title, body and whether it is a warning for a manual check result.
+fn outcome_message(outcome: &Outcome, current: &str) -> (String, String, bool) {
+    match outcome {
+        Outcome::Available(v) => (
+            format!("Herald v{v} is available"),
+            "Update from the tray menu".to_string(),
+            false,
+        ),
+        Outcome::UpToDate => (
+            "Herald is up to date".to_string(),
+            format!("Running v{current}"),
+            false,
+        ),
+        Outcome::Failed => (
+            "Update check failed".to_string(),
+            "See the Herald log".to_string(),
+            true,
+        ),
+    }
 }
 
 fn should_withdraw(has_pending: bool, installing: bool) -> bool {
@@ -95,7 +129,7 @@ async fn run(app: AppHandle) {
     loop {
         let now = Utc::now();
         // Wall-clock, not a 24 h sleep: monotonic timers stall while the OS sleeps.
-        if check_due(last_check, now) && check(&app).await {
+        if check_due(last_check, now) && check(&app).await.answered() {
             last_check = Some(now);
         }
         alert_if_due(&app);
@@ -103,10 +137,9 @@ async fn run(app: AppHandle) {
     }
 }
 
-/// Returns whether the check got an answer; failures are retried on the next tick.
-async fn check(app: &AppHandle) -> bool {
+async fn check(app: &AppHandle) -> Outcome {
     let Some(checker) = app.try_state::<UpdateChecker>() else {
-        return false;
+        return Outcome::Failed;
     };
     let handle = app.clone();
     let torn_down = checker.torn_down.clone();
@@ -123,9 +156,9 @@ async fn check(app: &AppHandle) -> bool {
         Ok(u) => u.check().await,
         Err(e) => Err(e),
     };
-    let answered = check_answered(&result);
     match result {
         Ok(Some(update)) => {
+            let found = update.version.clone();
             // Held across the item update so an install starting now sees one state or the other.
             let mut pending = checker
                 .pending
@@ -143,18 +176,23 @@ async fn check(app: &AppHandle) -> bool {
                 });
                 show_item(app, &checker, &version);
             }
+            Outcome::Available(found)
         }
         Ok(None) => {
             tracing::debug!("no update available");
             withdraw(app, &checker);
+            Outcome::UpToDate
         }
         // The plugin returns this for any non-2xx response, so it may be an outage or rate limit.
         Err(UpdaterError::ReleaseNotFound) => {
             tracing::info!("update manifest not found or not served");
+            Outcome::Failed
         }
-        Err(e) => tracing::warn!(error = %e, "update check failed"),
+        Err(e) => {
+            tracing::warn!(error = %e, "update check failed");
+            Outcome::Failed
+        }
     }
-    answered
 }
 
 /// Drops a pending update the server no longer offers. Same lock order as `check` and
@@ -239,6 +277,36 @@ fn alert_if_due(app: &AppHandle) {
 /// Tray click. Runs on the main thread, so the work is spawned.
 pub fn on_menu(app: &AppHandle) {
     tauri::async_runtime::spawn(install(app.clone()));
+}
+
+/// Tray "Check for updates". Runs on the main thread, so the work is spawned.
+pub fn on_check_menu(app: &AppHandle) {
+    tauri::async_runtime::spawn(check_manually(app.clone()));
+}
+
+async fn check_manually(app: AppHandle) {
+    let Some(checker) = app.try_state::<UpdateChecker>() else {
+        return;
+    };
+    if checker.installing.load(Ordering::SeqCst) || checker.checking.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let outcome = check(&app).await;
+    checker.checking.store(false, Ordering::SeqCst);
+    let Some(alerts) = app.try_state::<Alerts>() else {
+        return;
+    };
+    let (title, body, warn) = outcome_message(&outcome, env!("CARGO_PKG_VERSION"));
+    let mut card = info_card(
+        format!("app-update-{}", Utc::now().timestamp_millis()),
+        title,
+        body,
+        &toast_config(&app),
+    );
+    if warn {
+        card.severity = Severity::Warn;
+    }
+    alerts.show(card);
 }
 
 fn set_installing(checker: &UpdateChecker, version: &str, installing: bool) {
@@ -339,10 +407,30 @@ mod tests {
     }
 
     #[test]
-    fn check_answered_only_for_ok() {
-        assert!(check_answered::<()>(&Ok(())));
-        assert!(!check_answered::<()>(&Err(UpdaterError::ReleaseNotFound)));
-        assert!(!check_answered::<()>(&Err(UpdaterError::EmptyEndpoints)));
+    fn only_failed_is_unanswered() {
+        assert!(Outcome::UpToDate.answered());
+        assert!(Outcome::Available("1.2.3".into()).answered());
+        assert!(!Outcome::Failed.answered());
+    }
+
+    #[test]
+    fn outcome_message_covers_each_result() {
+        let (t, b, w) = outcome_message(&Outcome::Available("1.2.3".into()), "1.0.0");
+        assert_eq!(
+            (t.as_str(), b.as_str(), w),
+            (
+                "Herald v1.2.3 is available",
+                "Update from the tray menu",
+                false
+            )
+        );
+        let (t, b, w) = outcome_message(&Outcome::UpToDate, "1.0.0");
+        assert_eq!(
+            (t.as_str(), b.as_str(), w),
+            ("Herald is up to date", "Running v1.0.0", false)
+        );
+        let (t, _, w) = outcome_message(&Outcome::Failed, "1.0.0");
+        assert_eq!((t.as_str(), w), ("Update check failed", true));
     }
 
     #[test]

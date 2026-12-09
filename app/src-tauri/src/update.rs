@@ -13,7 +13,7 @@ use tauri_plugin_updater::{Error as UpdaterError, Update, UpdaterExt};
 
 use crate::EngineHandle;
 use crate::alerts::{Alerts, info_card};
-use crate::ui_state::{UPDATE_ALERTED_KEY, UiStateCache};
+use crate::ui_state::{LAST_VERSION_KEY, UPDATE_ALERTED_KEY, UiStateCache};
 
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
 const ALERT_RETRY: Duration = Duration::from_secs(60 * 60);
@@ -71,6 +71,33 @@ fn should_alert(last: Option<&str>, today: NaiveDate) -> bool {
     last.and_then(|s| NaiveDate::parse_from_str(s, DATE_FORMAT).ok()) != Some(today)
 }
 
+/// The previous version when this launch is the first one after an upgrade. A first-ever
+/// launch has nothing stored, so it stays quiet.
+fn updated_from<'a>(last: Option<&'a str>, current: &str) -> Option<&'a str> {
+    last.filter(|l| !l.is_empty() && *l != current)
+}
+
+fn announce_update(app: &AppHandle) {
+    let (Some(cache), Some(alerts)) = (app.try_state::<UiStateCache>(), app.try_state::<Alerts>())
+    else {
+        return;
+    };
+    let current = env!("CARGO_PKG_VERSION");
+    let last = cache.get(LAST_VERSION_KEY);
+    if let Some(from) = updated_from(last.as_deref(), current) {
+        tracing::info!(%from, to = current, "updated");
+        alerts.show(info_card(
+            format!("app-update-{}", Utc::now().timestamp_millis()),
+            format!("Herald updated to v{current}"),
+            format!("Was v{from}"),
+            &toast_config(app),
+        ));
+    }
+    if last.as_deref() != Some(current) {
+        cache.set(LAST_VERSION_KEY, current);
+    }
+}
+
 fn check_due(last: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
     last.is_none_or(|t| now - t >= CHECK_EVERY)
 }
@@ -125,6 +152,7 @@ fn menu_label(version: &str, installing: bool) -> String {
 
 async fn run(app: AppHandle) {
     tokio::time::sleep(FIRST_CHECK_DELAY).await;
+    announce_update(&app);
     let mut last_check: Option<DateTime<Utc>> = None;
     loop {
         let now = Utc::now();
@@ -396,6 +424,14 @@ mod tests {
         assert!(should_alert(Some("garbage"), today));
         assert!(should_alert(Some("2026-12-07"), today));
         assert!(!should_alert(Some("2026-12-08"), today));
+    }
+
+    #[test]
+    fn updated_from_only_when_a_different_version_was_stored() {
+        assert_eq!(updated_from(None, "1.2.3"), None);
+        assert_eq!(updated_from(Some(""), "1.2.3"), None);
+        assert_eq!(updated_from(Some("1.2.3"), "1.2.3"), None);
+        assert_eq!(updated_from(Some("1.2.2"), "1.2.3"), Some("1.2.2"));
     }
 
     #[test]

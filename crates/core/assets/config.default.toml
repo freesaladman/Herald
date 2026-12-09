@@ -70,6 +70,7 @@ port = 0  # 0 = pick a free port; the port and token are written to stream.json
 # base_url = "https://sentry.io"  # self-hosted or regional, e.g. https://de.sentry.io
 # projects = ["project-one", "project-two"]  # slugs; empty = all projects you can see
 # environments = ["production"]  # empty = all
+# exclude_tags = ["third_party:true"]  # skip issues carrying any of these key:value tags
 # min_level = "error"           # debug, info, warning, error or fatal
 
 # Hooks run on events. Fields:

@@ -13,6 +13,11 @@ Var HeraldRc
 !define HERALD_PS_REMOVE "$$ErrorActionPreference='Stop'; try { $$d=$$env:HERALD_INSTDIR.Trim().TrimEnd('\'); $$k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$$true); try { $$p=[string]$$k.GetValue('Path','',[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); if (-not $$p) { exit 0 }; $$kind=[Microsoft.Win32.RegistryValueKind]::ExpandString; try { $$kind=$$k.GetValueKind('Path') } catch {}; $$e=$$p -split ';'; $$m=@($$e | Where-Object { $$x=$$_.Trim().TrimEnd('\'); -not (($$x -ieq $$d) -or ([Environment]::ExpandEnvironmentVariables($$x).TrimEnd('\') -ieq $$d)) }); if ($$m.Count -ne $$e.Count) { $$k.SetValue('Path',($$m -join ';'),$$kind) } } finally { $$k.Close() } } catch { exit 1 }"
 
 !macro NSIS_HOOK_POSTINSTALL
+  ; Silent installs (install.ps1) get no desktop shortcut; /NS would also drop the Start menu one.
+  ${If} ${Silent}
+  ${AndIf} $UpdateMode <> 1
+    Delete "$DESKTOP\${PRODUCTNAME}.lnk"
+  ${EndIf}
   System::Call 'Kernel32::SetEnvironmentVariable(t "HERALD_INSTDIR", t "$INSTDIR")i'
   nsExec::ExecToLog `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "${HERALD_PS_ADD}"`
   Pop $HeraldRc

@@ -16,4 +16,4 @@ curl -fsSL https://raw.githubusercontent.com/freesaladman/Herald/main/scripts/in
 
 or download the `.dmg` for your Mac (`aarch64` for Apple Silicon, `x64` for Intel). The app is not notarized, so macOS blocks a downloaded copy on first open: go to **System Settings > Privacy & Security** and choose **Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/Herald.app`. The install script does not need this.
 
-Each file has a matching `.sha256`.
+Each installer and archive has a matching `.sha256`.

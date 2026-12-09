@@ -38,6 +38,9 @@ rodio = { workspace = true }
 image = { workspace = true }
 anyhow = { workspace = true }
 
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-updater = { workspace = true }
+
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true }
 

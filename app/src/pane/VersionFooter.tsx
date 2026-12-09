@@ -16,7 +16,7 @@ export function VersionFooter() {
         padding: "4px 12px",
         fontSize: 11,
         color: "var(--muted)",
-        textAlign: "right",
+        textAlign: "left",
       }}
     >
       Herald v{version}

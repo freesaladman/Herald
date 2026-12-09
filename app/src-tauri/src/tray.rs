@@ -345,15 +345,19 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(on_menu_event)
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
+        .on_tray_icon_event(|tray, event| match event {
+            TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
                 ..
-            } = event
-            {
-                windows::toggle_pane(tray.app_handle());
-            }
+            } => windows::toggle_pane(tray.app_handle()),
+            // The menu opens on button-up; refresh first so external autostart changes show.
+            TrayIconEvent::Click {
+                button: MouseButton::Right,
+                button_state: MouseButtonState::Down,
+                ..
+            } => refresh_menu(tray.app_handle()),
+            _ => {}
         })
         .build(app)?;
 

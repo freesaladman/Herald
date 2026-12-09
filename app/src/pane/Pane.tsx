@@ -13,17 +13,21 @@ import {
   type UiState,
 } from "../api";
 import { Connections } from "./Connections";
+import { EyeIdle } from "./EyeIdle";
 import { RecordRow } from "./RecordRow";
 import { VersionFooter } from "./VersionFooter";
 
 type View = "records" | "connections";
 
-const banner: CSSProperties = {
-  padding: "4px 12px",
-  fontSize: 12,
-  borderBottom: "1px solid var(--border)",
-  background: "var(--hover)",
-};
+const glyph: CSSProperties = { marginRight: 6 };
+
+function Glyph({ children }: { children: string }) {
+  return (
+    <span aria-hidden="true" style={glyph}>
+      {children}
+    </span>
+  );
+}
 
 function lowerFirst(label: string): string {
   return label.charAt(0).toLowerCase() + label.slice(1);
@@ -71,13 +75,18 @@ function Banners({
   return (
     <>
       {snoozed && (
-        <div style={banner}>Snoozed until {snoozed.toLocaleTimeString()}</div>
+        <div className="banner">
+          <Glyph>!</Glyph>Snoozed until {snoozed.toLocaleTimeString()}
+        </div>
       )}
       {ui.connections.length === 0 && !hideEmptyNote && (
         <div
-          style={{ ...banner, display: "flex", alignItems: "center", gap: 8 }}
+          className="banner"
+          style={{ display: "flex", alignItems: "center", gap: 8 }}
         >
-          <span>No connections yet.</span>
+          <span>
+            <Glyph>!</Glyph>No connections yet.
+          </span>
           <button type="button" className="btn" onClick={onAdd}>
             Add connection
           </button>
@@ -88,12 +97,13 @@ function Banners({
           {c.authState === "missing" && (
             <button
               type="button"
+              className="banner"
               style={{
-                ...banner,
                 display: "block",
                 width: "100%",
                 color: "inherit",
                 font: "inherit",
+                fontSize: "11.5px",
                 textAlign: "left",
                 border: 0,
                 borderBottom: "1px solid var(--border)",
@@ -101,35 +111,39 @@ function Banners({
               }}
               onClick={onConnections}
             >
+              <Glyph>›</Glyph>
               {c.authMethod === "azcli"
                 ? `Sign in to the Azure CLI (az login) for ${c.id}, then choose Poll now`
                 : `Add ${withArticle(c.secretLabel)} for ${c.id}`}
             </button>
           )}
           {c.authState === "invalid" && (
-            <div style={{ ...banner, color: "var(--sev-critical)" }}>
+            <div className="banner sev-text-critical">
+              <Glyph>!</Glyph>
               {c.authMethod === "azcli"
                 ? `Sign-in for ${c.id} was rejected`
                 : `${capitalize(c.secretLabel)} for ${c.id} was rejected`}
             </div>
           )}
           {c.disabledSources.length > 0 && (
-            <div style={{ ...banner, color: "var(--sev-warn)" }}>
+            <div className="banner sev-text-warn">
+              <Glyph>!</Glyph>
               {c.id}: disabled sources: {c.disabledSources.join(", ")}
             </div>
           )}
         </div>
       ))}
       {firstError && (
-        <div style={{ ...banner, color: "var(--sev-critical)" }}>
+        <div className="banner sev-text-critical">
+          <Glyph>!</Glyph>
           {ui.configErrors.length} config error
           {ui.configErrors.length === 1 ? "" : "s"}: {firstError.path}{" "}
           {firstError.message}
         </div>
       )}
       {!ui.secretsNative && (
-        <div style={{ ...banner, color: "var(--sev-warn)" }}>
-          OS keychain unavailable
+        <div className="banner sev-text-warn">
+          <Glyph>!</Glyph>OS keychain unavailable
         </div>
       )}
     </>
@@ -205,36 +219,47 @@ export function Pane() {
 
   return (
     <div className="pane-root">
-      <header className="row" style={{ flexShrink: 0 }}>
-        <strong>Herald</strong>
-        <span className="badge" aria-label="Unviewed count">
-          {count}
+      <header
+        className="row"
+        style={{ flexShrink: 0, position: "relative", minHeight: 44 }}
+      >
+        <h1 className="brand">herald</h1>
+        <span className="count" aria-label="Unviewed count">
+          ({count})
         </span>
         <span style={{ flex: 1 }} />
         <button
           type="button"
-          className="btn btn-ghost"
+          className="btn btn-ghost btn-muted"
+          aria-label="Mark all viewed"
           onClick={() => markAllViewed().catch(fail)}
         >
-          Mark all viewed
+          mark all viewed
         </button>
         <button
           type="button"
-          className="btn btn-ghost"
+          className="btn btn-ghost btn-muted"
+          aria-label={ui?.pinned ? "Unpin" : "Pin"}
           aria-pressed={ui?.pinned ?? false}
+          style={ui?.pinned ? { color: "var(--accent)" } : undefined}
           onClick={() => setPinned(!ui?.pinned).catch(fail)}
         >
-          {ui?.pinned ? "Unpin" : "Pin"}
+          {ui?.pinned ? "unpin" : "pin"}
         </button>
         <button
           type="button"
-          className="btn btn-ghost"
+          className="btn btn-ghost btn-muted"
           aria-label="Settings"
+          style={
+            view === "connections"
+              ? { background: "var(--hover)", color: "var(--strong)" }
+              : undefined
+          }
           onClick={() =>
             view === "records" ? openConnections(false) : setView("records")
           }
         >
-          ⚙
+          cfg
         </button>
       </header>
       {ui && (
@@ -249,7 +274,8 @@ export function Pane() {
       {error && (
         <div
           role="alert"
-          style={{ ...banner, color: "var(--sev-critical)", display: "flex" }}
+          className="banner sev-text-critical"
+          style={{ display: "flex" }}
         >
           <span style={{ flex: 1 }}>{error}</span>
           <button
@@ -277,12 +303,16 @@ export function Pane() {
           {events.length === 0 ? (
             <div
               style={{
-                padding: 24,
-                textAlign: "center",
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                gap: 10,
+                padding: "48px 24px 24px",
                 color: "var(--muted)",
               }}
             >
-              All caught up
+              <EyeIdle />
+              <span>All caught up</span>
             </div>
           ) : (
             events.map((e) => <RecordRow key={e.id} event={e} onError={fail} />)

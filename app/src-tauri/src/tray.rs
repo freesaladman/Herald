@@ -4,7 +4,6 @@ use std::sync::{Mutex, PoisonError};
 
 use chrono::{DateTime, Duration, Local, NaiveTime, SecondsFormat, TimeZone, Utc};
 use herald_core::provider::AuthState;
-use image::{Pixel, Rgba, RgbaImage};
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -18,14 +17,20 @@ use crate::ui_state::{MUTED_KEY, SNOOZE_KEY, UiStateCache};
 use crate::{EngineHandle, commands, windows};
 
 const TRAY_ID: &str = "herald";
-const ACCENT: [u8; 3] = [0x3B, 0x82, 0xF6];
-const AMBER: [u8; 3] = [0xF5, 0xA5, 0x24];
-const DOT_DIAMETER: f32 = 0.35;
 const FALLBACK_ICON_SIZE: u32 = 32;
 const THEME_POLL: std::time::Duration = std::time::Duration::from_secs(10);
 // Artwork is named by the taskbar it suits: a dark taskbar gets the light-coloured set.
-const ART_FOR_DARK_TASKBAR: &[u8] = include_bytes!("../icons/tray/tray-light.png");
-const ART_FOR_LIGHT_TASKBAR: &[u8] = include_bytes!("../icons/tray/tray-dark.png");
+// Each set is base, unread dot, sign-in dot.
+const ART_FOR_DARK_TASKBAR: [&[u8]; 3] = [
+    include_bytes!("../icons/tray/tray-light.png"),
+    include_bytes!("../icons/tray/tray-light-unread.png"),
+    include_bytes!("../icons/tray/tray-light-signin.png"),
+];
+const ART_FOR_LIGHT_TASKBAR: [&[u8]; 3] = [
+    include_bytes!("../icons/tray/tray-dark.png"),
+    include_bytes!("../icons/tray/tray-dark-unread.png"),
+    include_bytes!("../icons/tray/tray-dark-signin.png"),
+];
 const TOMORROW_HOUR: u32 = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,28 +103,7 @@ fn snooze_remaining(value: Option<&str>, now: DateTime<Utc>) -> Option<std::time
         .filter(|d| !d.is_zero())
 }
 
-/// Draws a filled circle in the bottom-right of the RGBA buffer, edge-blended.
-fn composite_dot(rgba: &[u8], width: u32, height: u32, color: [u8; 3]) -> Vec<u8> {
-    let Some(mut img) = RgbaImage::from_raw(width, height, rgba.to_vec()) else {
-        return rgba.to_vec();
-    };
-    let size = width.min(height) as f32;
-    let radius = size * DOT_DIAMETER / 2.0;
-    let margin = size * 0.03;
-    let cx = width as f32 - radius - margin;
-    let cy = height as f32 - radius - margin;
-    for (x, y, px) in img.enumerate_pixels_mut() {
-        let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
-        let coverage = (radius + 0.5 - d).clamp(0.0, 1.0);
-        if coverage > 0.0 {
-            let alpha = (coverage * 255.0).round() as u8;
-            px.blend(&Rgba([color[0], color[1], color[2], alpha]));
-        }
-    }
-    img.into_raw()
-}
-
-fn art_for(theme: TaskbarTheme) -> &'static [u8] {
+fn art_for(theme: TaskbarTheme) -> [&'static [u8]; 3] {
     match theme {
         TaskbarTheme::Dark => ART_FOR_DARK_TASKBAR,
         TaskbarTheme::Light => ART_FOR_LIGHT_TASKBAR,
@@ -139,24 +123,24 @@ fn icon_slot(theme: TaskbarTheme, variant: IconVariant) -> usize {
     }
 }
 
-fn decode_art(png: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
+fn decode_art(png: &[u8]) -> Option<Image<'static>> {
     let img = image::load_from_memory(png).ok()?.into_rgba8();
     let (w, h) = img.dimensions();
-    Some((img.into_raw(), w, h))
+    Some(Image::new_owned(img.into_raw(), w, h))
+}
+
+fn plain_icon() -> Image<'static> {
+    let n = FALLBACK_ICON_SIZE;
+    Image::new_owned(vec![0x80; (n * n * 4) as usize], n, n)
 }
 
 fn theme_images(theme: TaskbarTheme) -> [Image<'static>; 3] {
-    let (rgba, w, h) = decode_art(art_for(theme)).unwrap_or_else(|| {
-        tracing::warn!("tray artwork failed to decode; using a plain tray icon");
-        let n = FALLBACK_ICON_SIZE;
-        (vec![0x80; (n * n * 4) as usize], n, n)
-    });
-    let variant = |color| Image::new_owned(composite_dot(&rgba, w, h, color), w, h);
-    [
-        Image::new_owned(rgba.clone(), w, h),
-        variant(ACCENT),
-        variant(AMBER),
-    ]
+    art_for(theme).map(|png| {
+        decode_art(png).unwrap_or_else(|| {
+            tracing::warn!("tray artwork failed to decode; using a plain tray icon");
+            plain_icon()
+        })
+    })
 }
 
 struct Icons {
@@ -502,13 +486,27 @@ mod tests {
     }
 
     #[test]
-    fn embedded_art_decodes_to_64x64_rgba_and_differs_per_theme() {
+    fn embedded_art_decodes_to_64x64_and_variants_differ() {
         for theme in [TaskbarTheme::Dark, TaskbarTheme::Light] {
-            let (rgba, w, h) = decode_art(art_for(theme)).unwrap();
-            assert_eq!((w, h), (64, 64));
-            assert_eq!(rgba.len(), 64 * 64 * 4);
+            let imgs: Vec<image::RgbaImage> = art_for(theme)
+                .iter()
+                .map(|png| {
+                    let img = image::load_from_memory(png).unwrap().into_rgba8();
+                    assert_eq!(img.dimensions(), (64, 64));
+                    img
+                })
+                .collect();
+            let (unread, signin) = match theme {
+                TaskbarTheme::Dark => ([0x60, 0xa5, 0xfa, 255], [0xfb, 0x7a, 0x2e, 255]),
+                TaskbarTheme::Light => ([0x3b, 0x82, 0xf6, 255], [0xea, 0x58, 0x0c, 255]),
+            };
+            assert_eq!(imgs[0].get_pixel(52, 52).0[3], 0);
+            assert_eq!(imgs[1].get_pixel(52, 52).0, unread);
+            assert_eq!(imgs[2].get_pixel(52, 52).0, signin);
+            assert_ne!(imgs[0].as_raw(), imgs[1].as_raw());
+            assert_ne!(imgs[0].as_raw(), imgs[2].as_raw());
+            assert_ne!(imgs[1].as_raw(), imgs[2].as_raw());
         }
-        assert_ne!(art_for(TaskbarTheme::Dark), art_for(TaskbarTheme::Light));
     }
 
     #[test]
@@ -565,19 +563,5 @@ mod tests {
         );
         assert_eq!(snooze_remaining(Some(""), now), None);
         assert_eq!(snooze_remaining(None, now), None);
-    }
-
-    #[test]
-    fn composite_dot_paints_bottom_right_and_keeps_size() {
-        let (w, h) = (64, 64);
-        let base = vec![0u8; (w * h * 4) as usize];
-        let out = composite_dot(&base, w, h, ACCENT);
-        assert_eq!(out.len(), base.len());
-        let size = 64.0_f32;
-        let r = size * DOT_DIAMETER / 2.0;
-        let c = (size - r - size * 0.03) as usize;
-        let i = (c * w as usize + c) * 4;
-        assert_eq!(&out[i..i + 4], &[ACCENT[0], ACCENT[1], ACCENT[2], 255]);
-        assert_eq!(&out[0..4], &[0, 0, 0, 0]);
     }
 }

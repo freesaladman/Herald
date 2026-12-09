@@ -13,13 +13,14 @@ export function VersionFooter() {
     <div
       data-testid="version-footer"
       style={{
-        padding: "4px 12px",
-        fontSize: 11,
+        padding: "6px 12px",
+        fontSize: 11.5,
+        borderTop: "1px solid var(--border)",
         color: "var(--muted)",
         textAlign: "left",
       }}
     >
-      Herald v{version}
+      herald v{version}
     </div>
   );
 }

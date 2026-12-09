@@ -1,31 +1,25 @@
 import { useThemePreference, type ThemePreference } from "../theme";
 
-const options: Array<{ value: ThemePreference; label: string }> = [
-  { value: "system", label: "System" },
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
-];
+const options: ThemePreference[] = ["system", "light", "dark"];
 
 export function ThemeSetting() {
   const [pref, setPref] = useThemePreference();
   return (
     <div className="row">
-      <label htmlFor="theme-select">
-        <strong>Theme</strong>
-      </label>
+      <span className="section-label">theme</span>
       <span style={{ flex: 1 }} />
-      <select
-        id="theme-select"
-        className="select"
-        value={pref}
-        onChange={(e) => setPref(e.target.value as ThemePreference)}
-      >
+      <div className="seg" role="group" aria-label="Theme">
         {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
+          <button
+            key={o}
+            type="button"
+            aria-pressed={pref === o}
+            onClick={() => setPref(o)}
+          >
+            {o}
+          </button>
         ))}
-      </select>
+      </div>
     </div>
   );
 }

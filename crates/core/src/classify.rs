@@ -103,7 +103,7 @@ impl Classifier {
     fn level(&self, e: &Event) -> Level {
         let level = match e.event_type.as_str() {
             t::AUTH_FAILED | t::SOURCE_DISABLED | t::CATCHUP_SUMMARY => Level::Alert,
-            t::RECORD_ACTIVATED => Level::Pane,
+            t::RECORD_ACTIVATED | t::TIMER_FIRED => Level::Pane,
             ty => self.rule_level(e).unwrap_or_else(|| {
                 Category::of(ty).map_or(Level::Alert, |category| {
                     resolve_level(
@@ -677,6 +677,23 @@ provider = \"fake\"
             level_of(&c, event(t::RECORD_ACTIVATED, "x", "Pat")),
             (Level::Pane, false)
         );
+    }
+
+    #[test]
+    fn timer_fired_is_pane_even_when_a_rule_says_alert() {
+        for on in ["timer.*", "*"] {
+            let c = classifier(&format!(
+                "[[notify.rules]]
+on = [\"{on}\"]
+level = \"alert\"
+"
+            ));
+            let mut e = event(t::TIMER_FIRED, "", "Herald");
+            c.classify(&mut e);
+            assert_eq!((e.level, e.alert), (Level::Pane, false), "{on}");
+            assert_eq!(e.actor.kind, ActorKind::System);
+            assert!(!e.in_pane());
+        }
     }
 
     const ALL_IGNORE: &str = "[notify]

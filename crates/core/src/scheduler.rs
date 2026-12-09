@@ -637,6 +637,8 @@ struct Shared {
     status_gate: Mutex<()>,
     /// While non-zero, status publishes are skipped (see `StatusHold`).
     status_holds: AtomicUsize,
+    /// True once the start-up catch-up cycle has completed; never reset.
+    startup_settled: watch::Sender<bool>,
     /// Runs once between `join_stale`'s watermark reads and its join.
     #[cfg(test)]
     after_reads: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -763,6 +765,7 @@ impl Shared {
 
     async fn publish_summary(&self, done: Option<CycleDone>) {
         let Some(done) = done else { return };
+        self.startup_settled.send_replace(true);
         let now = {
             let mut last = self
                 .last_summary_ms
@@ -1344,6 +1347,7 @@ impl Scheduler {
             status_tx: watch::channel(Vec::new()).0,
             status_gate: Mutex::new(()),
             status_holds: AtomicUsize::new(0),
+            startup_settled: watch::channel(false).0,
             #[cfg(test)]
             after_reads: Mutex::new(None),
         });
@@ -1359,6 +1363,9 @@ impl Scheduler {
         }
         for p in prepared {
             scheduler.launch(p);
+        }
+        if shared.cycle().pending.is_empty() {
+            shared.startup_settled.send_replace(true);
         }
         shared.publish_statuses();
         let housekeeping = tokio::spawn(shared.clone().run_housekeeping());
@@ -1458,6 +1465,12 @@ impl Scheduler {
         StatusHold {
             shared: &self.shared,
         }
+    }
+
+    /// Turns true once the start-up catch-up cycle completes (or at once when there is
+    /// nothing to catch up) and stays true.
+    pub fn startup_settled(&self) -> watch::Receiver<bool> {
+        self.shared.startup_settled.subscribe()
     }
 
     pub fn status_changes(&self) -> watch::Receiver<Vec<ConnectionStatus>> {
@@ -2670,6 +2683,71 @@ mod tests {
         assert_eq!(summaries.len(), 1);
         assert_eq!(summaries[0].data["total"], 1);
         assert_eq!(summaries[0].connection.id, "c2");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn startup_settled_is_true_at_once_without_watermarks() {
+        let fake = fake_with(&[("s", Tier::Fast)]);
+        let h = Harness::start(&fake).await;
+        assert!(*h.sched.startup_settled().borrow());
+
+        let none = Harness::build(Vec::new(), None, config_with(&[])).await;
+        assert!(*none.sched.startup_settled().borrow());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn startup_settled_waits_for_the_catch_up_poll_and_stays_true() {
+        let fake = fake_with(&[("s", Tier::Fast)]);
+        fake.hold_polls("s");
+        let h = Harness::start_with(
+            Arc::new(FakeProviderFactory::new(fake.clone())),
+            Some(store_with_watermark("c1:s", t0() - secs(3600)).await),
+        )
+        .await;
+        let settled = h.sched.startup_settled();
+        pass(5).await;
+        assert!(!*settled.borrow());
+
+        fake.release_polls("s");
+        pass(1).await;
+        assert!(*settled.borrow());
+
+        fake.set_server_time(t0() + secs(10_000));
+        pass(30).await;
+        assert!(*settled.borrow());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn startup_settled_after_the_cycle_deadline() {
+        let fake = fake_with(&[("s", Tier::Fast)]);
+        fake.hold_polls("s");
+        let h = Harness::start_with(
+            Arc::new(FakeProviderFactory::new(fake.clone())),
+            Some(store_with_watermark("c1:s", t0() - secs(3600)).await),
+        )
+        .await;
+        let settled = h.sched.startup_settled();
+        pass(100).await;
+        assert!(!*settled.borrow());
+        pass(100).await;
+        assert!(*settled.borrow());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn startup_settled_when_the_pending_connection_is_stopped() {
+        let fake = fake_with(&[("s", Tier::Fast)]);
+        fake.hold_polls("s");
+        let h = Harness::start_with(
+            Arc::new(FakeProviderFactory::new(fake.clone())),
+            Some(store_with_watermark("c1:s", t0() - secs(3600)).await),
+        )
+        .await;
+        let settled = h.sched.startup_settled();
+        pass(1).await;
+        assert!(!*settled.borrow());
+
+        h.sched.stop_connection("c1").await;
+        assert!(*settled.borrow());
     }
 
     #[tokio::test(start_paused = true)]

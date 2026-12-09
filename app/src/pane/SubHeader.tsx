@@ -10,16 +10,14 @@ export function SubHeader({
   children: ReactNode;
 }) {
   return (
-    <div className="row settings-head">
-      <button
-        type="button"
-        className="btn btn-ghost"
-        aria-label={backLabel}
-        onClick={onBack}
-      >
-        ←
-      </button>
-      <h2>{children}</h2>
-    </div>
+    <button
+      type="button"
+      className="row settings-head"
+      aria-label={backLabel}
+      onClick={onBack}
+    >
+      <span aria-hidden="true">←</span>
+      <span className="settings-title">{children}</span>
+    </button>
   );
 }

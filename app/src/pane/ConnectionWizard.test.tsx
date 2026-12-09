@@ -509,7 +509,7 @@ describe("ConnectionWizard dialogs", () => {
 });
 
 describe("Connection wizard header", () => {
-  const head = () => screen.getByRole("heading", { level: 2 }).textContent;
+  const head = () => document.querySelector(".settings-title")?.textContent;
 
   it("shows new connection on open", async () => {
     setup();

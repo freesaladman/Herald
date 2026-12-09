@@ -24,6 +24,9 @@
     "allow-test-draft-connection",
     "allow-list-draft-scopes",
     "allow-save-connection",
-    "allow-remove-connection"
+    "allow-remove-connection",
+    "allow-get-update-state",
+    "allow-check-for-updates",
+    "allow-install-update"
   ]
 }

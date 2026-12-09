@@ -7,8 +7,9 @@ use std::time::Duration;
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use herald_core::config::ToastConfig;
 use herald_core::event::Severity;
+use serde::Serialize;
 use tauri::menu::MenuItem;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Error as UpdaterError, Update, UpdaterExt};
 
 use crate::EngineHandle;
@@ -18,8 +19,37 @@ use crate::ui_state::{LAST_VERSION_KEY, UPDATE_ALERTED_KEY, UiStateCache};
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
 const ALERT_RETRY: Duration = Duration::from_secs(60 * 60);
 const CHECK_EVERY: chrono::Duration = chrono::Duration::hours(24);
+pub const EVENT_UPDATE_STATE: &str = "herald://update-state";
 const MENU_ID: &str = "update";
 const DATE_FORMAT: &str = "%Y-%m-%d";
+
+/// What the pane footer shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateState {
+    pub version: Option<String>,
+    pub installing: bool,
+    pub checking: bool,
+    pub failed: bool,
+}
+
+pub fn state(app: &AppHandle) -> UpdateState {
+    let Some(c) = app.try_state::<UpdateChecker>() else {
+        return UpdateState::default();
+    };
+    UpdateState {
+        version: c.pending_version(),
+        installing: c.installing.load(Ordering::SeqCst),
+        checking: c.checking.load(Ordering::SeqCst),
+        failed: c.failed.load(Ordering::SeqCst),
+    }
+}
+
+fn emit_state(app: &AppHandle) {
+    if let Err(e) = app.emit(EVENT_UPDATE_STATE, state(app)) {
+        tracing::warn!(error = %e, "emit update-state failed");
+    }
+}
 
 struct Pending {
     version: String,
@@ -34,6 +64,8 @@ pub struct UpdateChecker {
     installing: AtomicBool,
     /// A manual check is running; extra clicks are ignored.
     checking: AtomicBool,
+    /// The last check or install failed.
+    failed: AtomicBool,
     /// Set by the updater's exit hook: the app is already shut down, so a failure must restart.
     torn_down: Arc<AtomicBool>,
 }
@@ -46,6 +78,7 @@ impl UpdateChecker {
             item: Mutex::new(None),
             installing: AtomicBool::new(false),
             checking: AtomicBool::new(false),
+            failed: AtomicBool::new(false),
             torn_down: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -86,12 +119,15 @@ fn announce_update(app: &AppHandle) {
     let last = cache.get(LAST_VERSION_KEY);
     if let Some(from) = updated_from(last.as_deref(), current) {
         tracing::info!(%from, to = current, "updated");
-        alerts.show(info_card(
-            format!("app-update-{}", Utc::now().timestamp_millis()),
-            format!("Herald updated to v{current}"),
-            format!("Was v{from}"),
-            &toast_config(app),
-        ));
+        // An open pane already shows the version in its footer.
+        if !crate::windows::pane_visible(app) {
+            alerts.show(info_card(
+                format!("app-update-{}", Utc::now().timestamp_millis()),
+                format!("Herald updated to v{current}"),
+                format!("Was v{from}"),
+                &toast_config(app),
+            ));
+        }
     }
     if last.as_deref() != Some(current) {
         cache.set(LAST_VERSION_KEY, current);
@@ -166,6 +202,15 @@ async fn run(app: AppHandle) {
 }
 
 async fn check(app: &AppHandle) -> Outcome {
+    let outcome = check_inner(app).await;
+    if let Some(c) = app.try_state::<UpdateChecker>() {
+        c.failed.store(outcome == Outcome::Failed, Ordering::SeqCst);
+    }
+    emit_state(app);
+    outcome
+}
+
+async fn check_inner(app: &AppHandle) -> Outcome {
     let Some(checker) = app.try_state::<UpdateChecker>() else {
         return Outcome::Failed;
     };
@@ -290,7 +335,10 @@ fn alert_if_due(app: &AppHandle) {
     }
     // The once-a-day toast follows the user's local day on purpose.
     let today = Local::now().date_naive();
-    if !should_alert(cache.get(UPDATE_ALERTED_KEY).as_deref(), today) || Alerts::suppressed(app) {
+    if !should_alert(cache.get(UPDATE_ALERTED_KEY).as_deref(), today)
+        || Alerts::suppressed(app)
+        || crate::windows::pane_visible(app)
+    {
         return;
     }
     alerts.show(info_card(
@@ -312,15 +360,22 @@ pub fn on_check_menu(app: &AppHandle) {
     tauri::async_runtime::spawn(check_manually(app.clone()));
 }
 
-async fn check_manually(app: AppHandle) {
+pub async fn check_manually(app: AppHandle) {
     let Some(checker) = app.try_state::<UpdateChecker>() else {
         return;
     };
     if checker.installing.load(Ordering::SeqCst) || checker.checking.swap(true, Ordering::SeqCst) {
         return;
     }
+    checker.failed.store(false, Ordering::SeqCst);
+    emit_state(&app);
     let outcome = check(&app).await;
     checker.checking.store(false, Ordering::SeqCst);
+    emit_state(&app);
+    // An open pane shows the result in its footer.
+    if crate::windows::pane_visible(&app) {
+        return;
+    }
     let Some(alerts) = app.try_state::<Alerts>() else {
         return;
     };
@@ -337,13 +392,15 @@ async fn check_manually(app: AppHandle) {
     alerts.show(card);
 }
 
-fn set_installing(checker: &UpdateChecker, version: &str, installing: bool) {
+fn set_installing(app: &AppHandle, checker: &UpdateChecker, version: &str, installing: bool) {
     checker.installing.store(installing, Ordering::SeqCst);
     let slot = checker.item.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(item) = slot.as_ref() {
         let _ = item.set_text(menu_label(version, installing));
         let _ = item.set_enabled(!installing);
     }
+    drop(slot);
+    emit_state(app);
 }
 
 async fn install(app: AppHandle) {
@@ -363,7 +420,7 @@ async fn install(app: AppHandle) {
         }
         (p.version.clone(), p.update.clone())
     };
-    set_installing(&checker, &version, true);
+    set_installing(&app, &checker, &version, true);
 
     tracing::info!(%version, "downloading update");
     let outcome = match update.download(|_, _| {}, || {}).await {
@@ -387,7 +444,8 @@ async fn install(app: AppHandle) {
             if checker.torn_down.load(Ordering::SeqCst) {
                 crate::request_restart(&app);
             } else {
-                set_installing(&checker, &version, false);
+                checker.failed.store(true, Ordering::SeqCst);
+                set_installing(&app, &checker, &version, false);
                 show_failure(&app);
             }
         }
@@ -395,6 +453,9 @@ async fn install(app: AppHandle) {
 }
 
 fn show_failure(app: &AppHandle) {
+    if crate::windows::pane_visible(app) {
+        return;
+    }
     let Some(alerts) = app.try_state::<Alerts>() else {
         return;
     };

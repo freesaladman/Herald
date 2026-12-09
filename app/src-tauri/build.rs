@@ -20,6 +20,9 @@ const COMMANDS: &[&str] = &[
     "list_draft_scopes",
     "save_connection",
     "remove_connection",
+    "get_update_state",
+    "check_for_updates",
+    "install_update",
 ];
 
 fn main() {

@@ -135,7 +135,10 @@ impl IssuesSource {
         };
         let start = window_start(ctx);
         let min_level = self.shared.min_level;
-        let levels = format!("level:[{}]", min_level.levels_at_or_above().join(","));
+        let mut levels = format!("level:[{}]", min_level.levels_at_or_above().join(","));
+        for tag in &self.shared.exclude_tags {
+            levels.push_str(&format!(" !{tag}"));
+        }
         let client = &self.shared.client;
 
         let regressed_query = self.query(
@@ -293,6 +296,7 @@ mod tests {
         server: &MockServer,
         slugs: &[&str],
         environments: &[&str],
+        exclude_tags: &[&str],
         min_level: MinLevel,
     ) -> IssuesSource {
         let client =
@@ -302,6 +306,7 @@ mod tests {
             "contoso".into(),
             slugs.iter().map(|s| s.to_string()).collect(),
             environments.iter().map(|s| s.to_string()).collect(),
+            exclude_tags.iter().map(|s| s.to_string()).collect(),
             min_level,
         ))
     }
@@ -396,7 +401,7 @@ mod tests {
             vec![issue("2", "error", at(1, 0), at(9, 58), "regressed")],
         )
         .await;
-        let mut src = source(&server, &[], &[], MinLevel::Error);
+        let mut src = source(&server, &[], &[], &[], MinLevel::Error);
         let c = ctx(None);
         assert!(src.poll(&c).await.unwrap().events.is_empty());
         assert_eq!(
@@ -421,7 +426,7 @@ mod tests {
             vec![],
         )
         .await;
-        let mut src = source(&server, &[], &[], MinLevel::Error);
+        let mut src = source(&server, &[], &[], &[], MinLevel::Error);
         let c = ctx(Some(at(9, 50)));
         let out = src.poll(&c).await.unwrap();
         assert_eq!(types(&out), [("issue.new", "1")]);
@@ -463,7 +468,7 @@ mod tests {
     async fn regressed_emits_once_across_polls() {
         let server = MockServer::start().await;
         mount_both(&server, vec![], vec![]).await;
-        let mut src = source(&server, &[], &[], MinLevel::Error);
+        let mut src = source(&server, &[], &[], &[], MinLevel::Error);
         let c = ctx(Some(at(9, 50)));
         assert!(src.poll(&c).await.unwrap().events.is_empty());
 
@@ -484,7 +489,7 @@ mod tests {
     async fn regress_resolve_regress_emits_twice() {
         let server = MockServer::start().await;
         let regressed = || vec![issue("2", "error", at(1, 0), at(10, 5), "regressed")];
-        let mut src = source(&server, &[], &[], MinLevel::Error);
+        let mut src = source(&server, &[], &[], &[], MinLevel::Error);
         let c = ctx(Some(at(9, 50)));
         let mut total = 0;
         for (i, body) in [regressed(), vec![], regressed()].into_iter().enumerate() {
@@ -508,7 +513,7 @@ mod tests {
             vec![issue("2", "error", at(1, 0), at(8, 0), "regressed")],
         )
         .await;
-        let mut src = source(&server, &[], &[], MinLevel::Error);
+        let mut src = source(&server, &[], &[], &[], MinLevel::Error);
         let c = ctx(Some(at(9, 50)));
         assert!(src.poll(&c).await.unwrap().events.is_empty());
         assert_eq!(snapshot(&c).await.unwrap().issues.len(), 1);
@@ -517,7 +522,7 @@ mod tests {
     #[tokio::test]
     async fn capped_regressed_query_merges_with_the_previous_snapshot() {
         let server = MockServer::start().await;
-        let mut src = source(&server, &[], &[], MinLevel::Error);
+        let mut src = source(&server, &[], &[], &[], MinLevel::Error);
         let c = ctx(Some(at(9, 50)));
         let prev = RegressedSnapshot {
             issues: vec![RegressedEntry {
@@ -558,7 +563,7 @@ mod tests {
         let server = MockServer::start().await;
         let regressed = || vec![issue("2", "error", at(1, 0), at(10, 5), "regressed")];
         mount_both(&server, vec![], regressed()).await;
-        let mut src = source(&server, &[], &[], MinLevel::Error);
+        let mut src = source(&server, &[], &[], &[], MinLevel::Error);
         let c = ctx(Some(at(9, 50)));
         assert_eq!(src.poll(&c).await.unwrap().events.len(), 1);
         mount_both(&server, vec![], regressed()).await;
@@ -582,7 +587,7 @@ mod tests {
             vec![issue("2", "error", at(1, 0), at(9, 58), "ongoing")],
         )
         .await;
-        let mut src = source(&server, &[], &[], MinLevel::Error);
+        let mut src = source(&server, &[], &[], &[], MinLevel::Error);
         let c = ctx(Some(at(9, 50)));
         assert!(src.poll(&c).await.unwrap().events.is_empty());
         assert!(snapshot(&c).await.unwrap().issues.is_empty());
@@ -598,7 +603,7 @@ mod tests {
         missing.as_object_mut().unwrap().remove("count");
         missing.as_object_mut().unwrap().remove("userCount");
         mount_both(&server, vec![bad_count, missing], vec![]).await;
-        let mut src = source(&server, &[], &[], MinLevel::Error);
+        let mut src = source(&server, &[], &[], &[], MinLevel::Error);
         let out = src.poll(&ctx(Some(at(9, 50)))).await.unwrap();
         assert_eq!(out.events.len(), 2);
         for e in &out.events {
@@ -622,7 +627,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(500))
             .mount(&server)
             .await;
-        let mut src = source(&server, &[], &[], MinLevel::Error);
+        let mut src = source(&server, &[], &[], &[], MinLevel::Error);
         let c = ctx(Some(at(9, 50)));
         assert!(src.poll(&c).await.is_err());
         assert_eq!(snapshot(&c).await, None);
@@ -632,7 +637,7 @@ mod tests {
     async fn project_filter_is_minus_one_when_unconfigured_and_ids_when_resolved() {
         let server = MockServer::start().await;
         mount_both(&server, vec![], vec![]).await;
-        let mut src = source(&server, &[], &[], MinLevel::Error);
+        let mut src = source(&server, &[], &[], &[], MinLevel::Error);
         src.poll(&ctx(Some(at(9, 50)))).await.unwrap();
         for r in requests(&server).await {
             assert_eq!(param(&r, "project"), ["-1"]);
@@ -649,7 +654,7 @@ mod tests {
             .mount(&server)
             .await;
         let slugs = ["project-two", "project-one", "gone"];
-        let mut src = source(&server, &slugs, &[], MinLevel::Error);
+        let mut src = source(&server, &slugs, &[], &[], MinLevel::Error);
         src.poll(&ctx(Some(at(9, 50)))).await.unwrap();
         let reqs = requests(&server).await;
         let issue_reqs: Vec<_> = reqs.iter().filter(|r| r.url.path() == ISSUES).collect();
@@ -667,7 +672,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
             .mount(&server)
             .await;
-        let mut src = source(&server, &["gone"], &[], MinLevel::Error);
+        let mut src = source(&server, &["gone"], &[], &[], MinLevel::Error);
         let out = src.poll(&ctx(Some(at(9, 50)))).await.unwrap();
         assert!(out.events.is_empty());
         assert!(
@@ -686,7 +691,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(Vec::<Value>::new()))
             .mount(&server)
             .await;
-        let mut src = source(&server, &[], &["production", "staging"], MinLevel::Warning);
+        let mut src = source(&server, &[], &["production", "staging"], &[], MinLevel::Warning);
         src.poll(&ctx(Some(at(9, 50)))).await.unwrap();
         let reqs = requests(&server).await;
         let mut queries: Vec<String> = reqs.iter().flat_map(|r| param(r, "query")).collect();
@@ -701,6 +706,16 @@ mod tests {
         for r in &reqs {
             assert_eq!(param(r, "environment"), ["production", "staging"]);
         }
+    }
+
+    #[tokio::test]
+    async fn excluded_tags_become_negated_query_terms() {
+        let server = MockServer::start().await;
+        let mut src = source(&server, &[], &[], &["third_party:true"], MinLevel::Error);
+        mount_query(&server, &format!("{NEW_Q} !third_party:true"), vec![]).await;
+        mount_query(&server, &format!("{REGRESSED_Q} !third_party:true"), vec![]).await;
+        src.poll(&ctx(Some(at(9, 50)))).await.unwrap();
+        assert_eq!(requests(&server).await.len(), 2);
     }
 
     #[tokio::test]
@@ -735,7 +750,7 @@ mod tests {
             .with_priority(1)
             .mount(&server)
             .await;
-        let mut src = source(&server, &[], &[], MinLevel::Error);
+        let mut src = source(&server, &[], &[], &[], MinLevel::Error);
         let out = src.poll(&ctx(Some(at(9, 50)))).await.unwrap();
         assert_eq!(types(&out), [("issue.new", "1"), ("issue.new", "2")]);
         let new_calls = requests(&server)
@@ -755,7 +770,7 @@ mod tests {
             vec![],
         )
         .await;
-        let mut src = source(&server, &[], &[], MinLevel::Error);
+        let mut src = source(&server, &[], &[], &[], MinLevel::Error);
         let mut c = ctx(Some(at(9, 50)));
         c.catch_up = true;
         let out = src.poll(&c).await.unwrap();
@@ -773,7 +788,7 @@ mod tests {
             vec![],
         )
         .await;
-        let mut src = source(&server, &[], &[], MinLevel::Error);
+        let mut src = source(&server, &[], &[], &[], MinLevel::Error);
         let out = src.poll(&ctx(Some(at(9, 50)))).await.unwrap();
         assert_eq!(types(&out), [("issue.new", "2")]);
     }

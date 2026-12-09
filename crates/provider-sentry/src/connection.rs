@@ -107,6 +107,23 @@ fn string_list_setting(cfg: &ConnectionConfig, key: &str) -> Result<Vec<String>,
         .ok_or_else(|| format!("{key} must be an array of strings"))
 }
 
+/// Tag filters such as `third_party:true`; each one becomes a negated term in the issue queries.
+fn exclude_tags_setting(cfg: &ConnectionConfig) -> Result<Vec<String>, String> {
+    let tags = string_list_setting(cfg, "exclude_tags")
+        .map_err(|_| "exclude_tags must be an array of strings".to_string())?;
+    for t in &tags {
+        let ok = t.split_once(':').is_some_and(|(k, v)| {
+            !k.is_empty() && !v.is_empty() && !t.chars().any(|c| c.is_whitespace() || c == '"')
+        });
+        if !ok {
+            return Err(format!(
+                "exclude_tags entry '{t}' must look like key:value, without spaces or quotes"
+            ));
+        }
+    }
+    Ok(tags)
+}
+
 fn min_level_setting(cfg: &ConnectionConfig) -> Result<MinLevel, String> {
     let Some(v) = cfg.settings.get("min_level") else {
         return Ok(MinLevel::Error);
@@ -214,6 +231,15 @@ impl ProviderFactory for SentryProviderFactory {
                 advanced: true,
             },
             FieldSpec {
+                key: "exclude_tags".into(),
+                label: "Excluded tags".into(),
+                kind: FieldKind::List,
+                required: false,
+                placeholder: Some("third_party:true".into()),
+                help: Some("Skip issues carrying any of these key:value tags".into()),
+                advanced: true,
+            },
+            FieldSpec {
                 key: "min_level".into(),
                 label: "Minimum level".into(),
                 kind: FieldKind::Text,
@@ -255,6 +281,7 @@ impl ProviderFactory for SentryProviderFactory {
             "environments",
             string_list_setting(cfg, "environments").map(drop),
         );
+        note("exclude_tags", exclude_tags_setting(cfg).map(drop));
         note("min_level", min_level_setting(cfg).map(drop));
         if !matches!(cfg.auth.method.trim(), "" | "token") {
             errors.push(ConfigError::new(
@@ -278,6 +305,7 @@ impl ProviderFactory for SentryProviderFactory {
         let base_url = base_url_setting(cfg).map_err(config)?;
         let projects = string_list_setting(cfg, "projects").map_err(config)?;
         let environments = string_list_setting(cfg, "environments").map_err(config)?;
+        let exclude_tags = exclude_tags_setting(cfg).map_err(config)?;
         let min_level = min_level_setting(cfg).map_err(config)?;
         let client = Arc::new(SentryClient::new(
             &base_url,
@@ -287,7 +315,14 @@ impl ProviderFactory for SentryProviderFactory {
         )?);
         Ok(Arc::new(SentryConnection::new(
             cfg.id.clone(),
-            SentryShared::new(client, organization, projects, environments, min_level),
+            SentryShared::new(
+                client,
+                organization,
+                projects,
+                environments,
+                exclude_tags,
+                min_level,
+            ),
         )))
     }
 
@@ -323,6 +358,8 @@ pub struct SentryShared {
     pub configured_projects: Vec<String>,
     /// Empty means all environments.
     pub environments: Vec<String>,
+    /// `key:value` tags whose issues are skipped.
+    pub exclude_tags: Vec<String>,
     pub min_level: MinLevel,
     projects_ttl: Duration,
     projects_cache: Mutex<Option<(Instant, Vec<Project>)>>,
@@ -334,6 +371,7 @@ impl SentryShared {
         organization: String,
         configured_projects: Vec<String>,
         environments: Vec<String>,
+        exclude_tags: Vec<String>,
         min_level: MinLevel,
     ) -> Arc<Self> {
         Self::with_ttl(
@@ -341,6 +379,7 @@ impl SentryShared {
             organization,
             configured_projects,
             environments,
+            exclude_tags,
             min_level,
             PROJECTS_TTL,
         )
@@ -351,6 +390,7 @@ impl SentryShared {
         organization: String,
         configured_projects: Vec<String>,
         environments: Vec<String>,
+        exclude_tags: Vec<String>,
         min_level: MinLevel,
         projects_ttl: Duration,
     ) -> Arc<Self> {
@@ -359,6 +399,7 @@ impl SentryShared {
             organization,
             configured_projects,
             environments,
+            exclude_tags,
             min_level,
             projects_ttl,
             projects_cache: Mutex::new(None),
@@ -527,6 +568,7 @@ mod tests {
             "contoso".into(),
             slugs.iter().map(|s| s.to_string()).collect(),
             Vec::new(),
+            Vec::new(),
             MinLevel::Error,
             ttl,
         )
@@ -572,6 +614,7 @@ mod tests {
                 ("base_url", "text", false, false),
                 ("projects", "scope", false, false),
                 ("environments", "list", false, true),
+                ("exclude_tags", "list", false, true),
                 ("min_level", "text", false, true),
             ]
         );

@@ -114,6 +114,7 @@ organization = "my-org"                    # organization slug
 base_url = "https://sentry.io"             # default; self-hosted or regional, e.g. "https://de.sentry.io"
 projects = ["project-one", "project-two"]  # project slugs; empty = all projects you can see
 environments = ["production"]              # empty = all
+exclude_tags = ["third_party:true"]        # skip issues with any of these key:value tags
 min_level = "error"                        # debug, info, warning, error (default) or fatal
 ```
 
@@ -329,7 +330,7 @@ A `poll now` still polls every source once. The PR sources share a short-lived t
 
 `local.scan_roots` lets Herald map an event to your checkout: it reads each repo's git remotes (and worktrees) and fills `local.repoPath` (main clone) and `local.worktreePath` (a worktree on the PR source branch or the branch). The index rebuilds every `slow_secs`.
 
-`[[connections]]` keys: `id`, `provider`, `enabled` (default true), `auth.method` (`pat` or `azcli` for ado, `token` for sentry), `bots` (globs), `notify` (per-connection levels, see above), and provider keys: for ado `organization` (required) and `projects` (names; empty = all); for sentry `organization` (slug, required), `base_url` (default `https://sentry.io`), `projects` (slugs; empty = all), `environments` (empty = all) and `min_level` (default `error`).
+`[[connections]]` keys: `id`, `provider`, `enabled` (default true), `auth.method` (`pat` or `azcli` for ado, `token` for sentry), `bots` (globs), `notify` (per-connection levels, see above), and provider keys: for ado `organization` (required) and `projects` (names; empty = all); for sentry `organization` (slug, required), `base_url` (default `https://sentry.io`), `projects` (slugs; empty = all), `environments` (empty = all), `exclude_tags` (`key:value` entries; issues with any of these tags are skipped) and `min_level` (default `error`).
 
 Globs (`bots`, hook `on` and `match`) are case-insensitive, with `\` literal (so `Build\*` works the same on every OS).
 

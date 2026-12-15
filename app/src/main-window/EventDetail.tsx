@@ -53,7 +53,6 @@ function Confirm({
     <div
       className="detail-confirm"
       role="dialog"
-     
       aria-labelledby="run-now-title"
       onKeyDown={(e) => {
         if (e.key === "Escape") {
@@ -102,6 +101,8 @@ function Confirm({
   );
 }
 
+const RUN_PAGE = 20;
+
 // Keyed by event id so state resets on selection change.
 export function EventDetail({ event }: { event: Event }) {
   return <EventDetailBody key={event.id} event={event} />;
@@ -109,6 +110,7 @@ export function EventDetail({ event }: { event: Event }) {
 
 function EventDetailBody({ event }: { event: Event }) {
   const [runs, setRuns] = useState<HookRunRecord[]>([]);
+  const [moreRuns, setMoreRuns] = useState(false);
   const [explain, setExplain] = useState<HookExplain[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<HookExplain | null>(null);
@@ -127,8 +129,11 @@ function EventDetailBody({ event }: { event: Event }) {
 
   const refreshRuns = useCallback(async (id: string) => {
     try {
-      const r = await listHookRuns({ eventId: id });
-      if (alive.current) setRuns(r ?? []);
+      const r = (await listHookRuns({ eventId: id, limit: RUN_PAGE })) ?? [];
+      if (alive.current) {
+        setRuns(r);
+        setMoreRuns(r.length >= RUN_PAGE);
+      }
     } catch (e) {
       if (alive.current) setError(message(e));
     }
@@ -136,8 +141,12 @@ function EventDetailBody({ event }: { event: Event }) {
 
   useEffect(() => {
     const id = event.id;
-    listHookRuns({ eventId: id })
-      .then((r) => alive.current && setRuns(r ?? []))
+    listHookRuns({ eventId: id, limit: RUN_PAGE })
+      .then((r) => {
+        if (!alive.current) return;
+        setRuns(r ?? []);
+        setMoreRuns((r ?? []).length >= RUN_PAGE);
+      })
       .catch((e) => alive.current && setError(message(e)));
     explainHooks(id)
       .then((x) => alive.current && setExplain(x ?? []))
@@ -148,6 +157,23 @@ function EventDetailBody({ event }: { event: Event }) {
   useEffect(() => {
     if (confirm === null && !running) openerRef.current?.focus();
   }, [confirm, running]);
+
+  const loadMoreRuns = async () => {
+    const id = event.id;
+    try {
+      const r =
+        (await listHookRuns({
+          eventId: id,
+          beforeId: runs[runs.length - 1]?.id ?? null,
+          limit: RUN_PAGE,
+        })) ?? [];
+      if (!alive.current) return;
+      setRuns((prev) => [...prev, ...r]);
+      setMoreRuns(r.length >= RUN_PAGE);
+    } catch (e) {
+      if (alive.current) setError(message(e));
+    }
+  };
 
   const open = () => {
     activateRecord(event.id).catch((e) => setError(message(e)));
@@ -276,6 +302,11 @@ function EventDetailBody({ event }: { event: Event }) {
       {runs.map((r) => (
         <RunLine key={r.id} run={r} />
       ))}
+      {moreRuns && (
+        <button type="button" className="btn btn-ghost" onClick={() => void loadMoreRuns()}>
+          Load more
+        </button>
+      )}
 
       <h3 className="detail-h">Raw JSON</h3>
       <pre className="detail-pre">{JSON.stringify(event, null, 2)}</pre>

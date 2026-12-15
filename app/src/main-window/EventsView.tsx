@@ -4,6 +4,7 @@ import {
   distinctValues,
   getUiState,
   onEventsAppended,
+  onUnviewedChanged,
   queryEvents,
   querySubjects,
   type ConnectionStatus,
@@ -226,24 +227,28 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
     onSelectEvent?.(selected);
   }, [selected, onSelectEvent]);
 
+  // New events and read-state changes both refresh the first page, or only the pill once scrolled or paged.
   useEffect(() => {
     let cancelled = false;
-    let un: (() => void) | null = null;
-    onEventsAppended(() => {
+    const unlisten: Array<() => void> = [];
+    const refresh = () => {
       if (scrolledRef.current || pagedRef.current) {
         setPillTick((t) => t + 1);
       } else {
         setReloadTick((t) => t + 1);
       }
-    })
-      .then((u) => {
-        if (cancelled) u();
-        else un = u;
-      })
-      .catch(() => {});
+    };
+    for (const subscribe of [onEventsAppended, onUnviewedChanged]) {
+      subscribe(refresh)
+        .then((u) => {
+          if (cancelled) u();
+          else unlisten.push(u);
+        })
+        .catch(() => {});
+    }
     return () => {
       cancelled = true;
-      un?.();
+      for (const u of unlisten) u();
     };
   }, []);
 

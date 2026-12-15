@@ -5,6 +5,7 @@ import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import {
   EVENT_EVENTS_APPENDED,
+  EVENT_UNVIEWED_CHANGED,
   type Event,
   type EventQuery,
   type SubjectGroup,
@@ -164,6 +165,17 @@ describe("EventsView", () => {
       await emit(EVENT_EVENTS_APPENDED, 6);
     });
     await waitFor(() => expect(n).toBe(2));
+  });
+
+  it("refreshes group unviewed counts when the unviewed count changes", async () => {
+    let unviewed = 1;
+    setup({}, () => [group("1", 5, 2, unviewed)]);
+    await screen.findByText("Title 1");
+    unviewed = 0;
+    await act(async () => {
+      await emit(EVENT_UNVIEWED_CHANGED, 0);
+    });
+    await waitFor(() => expect(screen.queryByText("1", { selector: "span" })).toBeNull());
   });
 
   it("counts only matching newer events in the pill once paged", async () => {

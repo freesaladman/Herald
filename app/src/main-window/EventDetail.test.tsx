@@ -102,6 +102,30 @@ describe("EventDetail", () => {
     expect(screen.getAllByText("bad thing").length).toBeGreaterThan(1);
   });
 
+  it("pages hook runs with an explicit limit and load more", async () => {
+    const user = userEvent.setup();
+    const queries: Array<Record<string, unknown>> = [];
+    const all = Array.from({ length: 21 }, (_, i) => ({ ...run, id: 100 - i, hook: `h${100 - i}` }));
+    mockIPC(async (cmd, args) => {
+      if (cmd === "list_hook_runs") {
+        const q = (args as { query: { beforeId?: number | null; limit?: number } }).query;
+        queries.push(q);
+        const rows = all.filter((r) => q.beforeId == null || r.id < q.beforeId);
+        return rows.slice(0, q.limit);
+      }
+      if (cmd === "explain_hooks") return [];
+      return null;
+    });
+    render(<EventDetail event={event} />);
+    expect(await screen.findByText(/h100/)).toBeTruthy();
+    expect(queries[0]).toMatchObject({ eventId: "e1", limit: 20 });
+    expect(screen.queryByText(/h80/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByText(/h80/)).toBeTruthy();
+    expect(queries[1]).toMatchObject({ beforeId: 81, limit: 20 });
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  });
+
   it("cancels on Escape without running", async () => {
     const user = userEvent.setup();
     const calls = setup();

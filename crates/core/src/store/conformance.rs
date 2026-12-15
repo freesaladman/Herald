@@ -372,6 +372,8 @@ async fn query_api(store: &dyn Store) {
     assert_eq!(keys, ["qs:b", "qs:a"]);
     let a = &groups[1];
     assert_eq!((a.count, a.unviewed), (2, 2));
+    // The ignore-level event is not pane-listed, so it never counts as unviewed.
+    assert_eq!((groups[0].count, groups[0].unviewed), (2, 1));
     assert_eq!((a.first_utc, a.last_utc), (at(401), at(403)));
     assert_eq!(a.latest.id, "q-a2");
     assert!(a.latest.seq.is_some());
@@ -468,7 +470,7 @@ async fn query_api(store: &dyn Store) {
             q.unviewed_only = true;
         }))
         .await,
-        "q-ign,q-b1,q-a2"
+        "q-b1,q-a2"
     );
 
     let values = store

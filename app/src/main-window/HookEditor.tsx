@@ -35,7 +35,7 @@ interface Form {
   on: string[];
   action: "none" | "open-url";
   run: Record<Os, string[]>;
-  match: Array<{ key: string; values: string[]; emptyList?: boolean }>;
+  match: Array<{ key: string; values: string[]; emptyList?: boolean; kept?: number }>;
   cwd: string;
   env: Array<{ key: string; value: string }>;
   catch_up: boolean;
@@ -59,6 +59,7 @@ function toForm(h: HookConfig): Form {
       key,
       values: Array.isArray(v) ? [...v] : [v],
       emptyList: Array.isArray(v) && v.length === 0,
+      kept: Array.isArray(v) ? v.length : 1,
     })),
     cwd: h.cwd ?? "",
     env: Object.entries(h.env ?? {}).map(([key, value]) => ({ key, value })),
@@ -95,7 +96,9 @@ function toHook(f: Form): HookConfig {
   const match: Record<string, MatchValue> = {};
   for (const m of f.match) {
     const key = m.key.trim();
-    const values = clean(m.values);
+    // Configured values stay exact; values added in the editor are trimmed and blanks dropped.
+    const kept = m.kept ?? 0;
+    const values = [...m.values.slice(0, kept), ...clean(m.values.slice(kept))];
     if (!key) continue;
     if (values.length > 0) match[key] = values.length === 1 ? values[0] : values;
     else if (m.emptyList) match[key] = [];

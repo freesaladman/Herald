@@ -384,7 +384,8 @@ impl Where {
         }
     }
 
-    fn from_query(q: &EventQuery) -> Result<Self> {
+    /// `listed_col` is the column marking inbox-listed events (`pane`, or `alert` on old schemas).
+    fn from_query(q: &EventQuery, listed_col: &str) -> Result<Self> {
         let mut w = Self::default();
         if let Some(c) = &q.connection {
             let i = w.bind(c.clone());
@@ -443,7 +444,8 @@ impl Where {
                 .push(format!("LOWER({}) = LOWER(?{v})", json_text_sql(p)));
         }
         if q.unviewed_only {
-            w.clauses.push("viewed_utc IS NULL".to_owned());
+            w.clauses
+                .push(format!("{listed_col} = 1 AND viewed_utc IS NULL"));
         }
         Ok(w)
     }
@@ -632,10 +634,15 @@ impl SqliteStore {
             })?)
     }
 
-    /// Pane-listed events not yet viewed, newest first. A read-only pre-v3 database has no `pane`
-    /// column and listed alerting events only.
+    /// Column marking inbox-listed events. A read-only pre-v3 database has no `pane` column and
+    /// listed alerting events only.
+    fn listed_column(&self) -> &'static str {
+        if self.has_pane { "pane" } else { "alert" }
+    }
+
+    /// Pane-listed events not yet viewed, newest first.
     fn unviewed(&self, limit: u32) -> Result<Vec<Event>> {
-        let column = if self.has_pane { "pane" } else { "alert" };
+        let column = self.listed_column();
         self.select_events(
             &format!(
                 "SELECT json, {{seq}} FROM events WHERE {column} = 1 AND viewed_utc IS NULL
@@ -693,7 +700,7 @@ impl SqliteStore {
         limit: u32,
     ) -> Result<Vec<Event>> {
         self.require_seq()?;
-        let mut w = Where::from_query(query)?;
+        let mut w = Where::from_query(query, self.listed_column())?;
         if let Some(b) = before_seq {
             let i = w.bind(i64::try_from(b).unwrap_or(i64::MAX));
             w.clauses.push(format!("seq < ?{i}"));
@@ -715,18 +722,19 @@ impl SqliteStore {
         limit: u32,
     ) -> Result<Vec<SubjectGroup>> {
         self.require_seq()?;
-        let mut w = Where::from_query(query)?;
+        let mut w = Where::from_query(query, self.listed_column())?;
         let l = w.bind(i64::from(clamp_limit(limit)));
         let o = w.bind(i64::from(offset));
         let sql = format!(
             "SELECT g.subject_key, g.n, g.unviewed, g.first_utc, g.last_utc, e.json, e.seq
-             FROM (SELECT subject_key, COUNT(*) AS n, SUM(viewed_utc IS NULL) AS unviewed,
+             FROM (SELECT subject_key, COUNT(*) AS n, SUM({listed} = 1 AND viewed_utc IS NULL) AS unviewed,
                           MIN(occurred_utc) AS first_utc, MAX(occurred_utc) AS last_utc,
                           MAX(seq) AS max_seq
                    FROM events WHERE {} GROUP BY subject_key) g
              JOIN events e ON e.seq = g.max_seq
              ORDER BY g.last_utc DESC, g.subject_key LIMIT ?{l} OFFSET ?{o}",
-            w.sql()
+            w.sql(),
+            listed = self.listed_column()
         );
         let conn = self.lock()?;
         let mut stmt = conn.prepare(&sql)?;

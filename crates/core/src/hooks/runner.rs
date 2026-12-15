@@ -43,7 +43,7 @@ pub enum RunNowError {
     UnknownHook,
     #[error("unknown event")]
     UnknownEvent,
-    #[error("hook is already running for this event")]
+    #[error("hook is already running for this subject")]
     AlreadyRunning,
     #[error("hook runner stopped")]
     Stopped,
@@ -420,7 +420,7 @@ impl Shared {
     }
 
     /// Builds the job for a forced run on a test copy of the event. Hands `reply` back with
-    /// the error if the hook already runs for this event.
+    /// the error if the hook already runs for this subject.
     fn force(
         self: &Arc<Self>,
         hook: HookConfig,

@@ -176,6 +176,24 @@ describe("HookEditor", () => {
     expect(saved.match).toEqual({ x: [] });
   });
 
+  it("keeps configured match values exactly but trims and drops blank added ones", async () => {
+    const user = userEvent.setup();
+    const hook: HookConfig = {
+      ...existing,
+      match: { "run.result": "", title: ["a b ", "c"] },
+    };
+    const { calls } = setup(hook);
+    const adds = screen.getAllByRole("button", { name: /^Add Match value/ });
+    await user.click(adds[1]);
+    await user.type(screen.getByLabelText("Match value 2 3"), "  d  ");
+    await user.click(adds[1]);
+    await user.click(adds[0]);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "save_hook")).toBe(true));
+    const saved = (calls.find((c) => c.cmd === "save_hook")?.args as { hook: HookConfig }).hook;
+    expect(saved.match).toEqual({ "run.result": "", title: ["a b ", "c", "d"] });
+  });
+
   it("blocks save on a bad or over-long timeout with an inline error", async () => {
     const user = userEvent.setup();
     const { calls } = setup(existing);

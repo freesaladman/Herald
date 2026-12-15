@@ -164,7 +164,7 @@ fn run_now_message(e: &RunNowError) -> String {
     match e {
         RunNowError::UnknownHook => "That hook no longer exists.".into(),
         RunNowError::UnknownEvent => "That event is no longer stored.".into(),
-        RunNowError::AlreadyRunning => "This hook is already running for this event.".into(),
+        RunNowError::AlreadyRunning => "This hook is already running for this subject.".into(),
         RunNowError::Stopped => "The hook runner stopped before the run finished.".into(),
         RunNowError::Store(e) => format!("Could not read the store: {e}"),
     }

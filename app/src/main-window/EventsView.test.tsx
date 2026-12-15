@@ -7,6 +7,7 @@ import {
   EVENT_EVENTS_APPENDED,
   EVENT_UNVIEWED_CHANGED,
   type Event,
+  type EventCursor,
   type EventQuery,
   type SubjectGroup,
   type UiState,
@@ -44,6 +45,7 @@ function group(id: string, seq: number, count = 2, unviewed = 1): SubjectGroup {
     unviewed,
     firstUtc: "2026-12-01T09:00:00Z",
     lastUtc: "2026-12-01T10:00:00Z",
+    maxSeq: seq,
     latest: ev(id, seq),
   };
 }
@@ -57,7 +59,7 @@ const ui = {
 
 interface Calls {
   subjects: Array<{ query: EventQuery; offset: number }>;
-  events: Array<{ query: EventQuery; beforeSeq: number | null }>;
+  events: Array<{ query: EventQuery; before: EventCursor | null }>;
 }
 
 function setup(
@@ -87,7 +89,7 @@ function setup(
       if (cmd === "query_events") {
         calls.events.push({
           query: a.query as EventQuery,
-          beforeSeq: a.beforeSeq as number | null,
+          before: a.before as EventCursor | null,
         });
         return pageEvents(a.query as EventQuery);
       }
@@ -113,18 +115,67 @@ describe("EventsView", () => {
     expect(screen.getByRole("button", { name: "conn-a" }).getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("writes tokens into the search box and refetches", async () => {
+  it("chips refetch without any token box", async () => {
     const calls = setup();
     await screen.findByText("Title 1");
+    expect(screen.queryByLabelText("Search events")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "alert" }));
     await userEvent.click(await screen.findByRole("button", { name: "pr.opened" }));
-    const box = screen.getByLabelText("Search events") as HTMLInputElement;
-    expect(box.value).toBe("level:alert type:pr.opened");
+    expect((screen.getByLabelText("Filter") as HTMLInputElement).value).toBe("");
     await waitFor(() => {
       const q = calls.subjects[calls.subjects.length - 1]?.query;
       expect(q?.levels).toEqual(["alert"]);
       expect(q?.types).toEqual(["pr.opened"]);
     });
+  });
+
+  it("sends the filter box as plain text, even when it looks like a token", async () => {
+    const calls = setup();
+    await screen.findByText("Title 1");
+    await userEvent.type(screen.getByLabelText("Filter"), "level:alert");
+    await waitFor(() => {
+      const q = calls.subjects[calls.subjects.length - 1]?.query;
+      expect(q?.text).toBe("level:alert");
+      expect(q?.levels).toBeUndefined();
+    });
+  });
+
+  it("closes the detail with the button", async () => {
+    setup();
+    await userEvent.click(await screen.findByRole("button", { name: /Title 1/ }));
+    await userEvent.click(await screen.findByText("Title 1a"));
+    const mount = screen.getByTestId("event-detail-mount");
+    expect(within(mount).getByText("Title 1a")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Close detail" }));
+    expect(within(mount).queryByText("Title 1a")).toBeNull();
+    expect(within(mount).getByText("select an event")).toBeTruthy();
+  });
+
+  it("resizes panes from the keyboard and persists the size", async () => {
+    localStorage.clear();
+    setup();
+    await screen.findByText("Title 1");
+    const rail = screen.getByRole("separator", { name: "Resize connections" });
+    expect(rail.getAttribute("aria-orientation")).toBe("vertical");
+    expect(rail.getAttribute("aria-valuenow")).toBe("180");
+    rail.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(rail.getAttribute("aria-valuenow")).toBe("196");
+    expect(localStorage.getItem("herald.main.railWidth")).toBe("196");
+    await userEvent.keyboard("{ArrowLeft}{ArrowLeft}{ArrowLeft}");
+    expect(rail.getAttribute("aria-valuenow")).toBe("148");
+    await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
+    expect(rail.getAttribute("aria-valuenow")).toBe("140");
+
+    const detail = screen.getByRole("separator", { name: "Resize detail" });
+    expect(detail.getAttribute("aria-orientation")).toBe("horizontal");
+    detail.focus();
+    await userEvent.keyboard("{ArrowUp}");
+    expect(detail.getAttribute("aria-valuenow")).toBe("216");
+    expect(localStorage.getItem("herald.main.detailHeight")).toBe("216");
+    await userEvent.keyboard("{ArrowDown}");
+    expect(detail.getAttribute("aria-valuenow")).toBe("200");
+    localStorage.clear();
   });
 
   it("applies the scope dropdown as a field filter", async () => {
@@ -147,6 +198,18 @@ describe("EventsView", () => {
     await userEvent.click(screen.getByText("Title 1a"));
     const mount = screen.getByTestId("event-detail-mount");
     expect(within(mount).getByText("Title 1a")).toBeTruthy();
+  });
+
+  it("pages a group's events with the cursor of the last loaded event", async () => {
+    const full = Array.from({ length: 50 }, (_, i) =>
+      ev(`e${i}`, 100 - i, { occurredUtc: `2026-12-01T10:00:${String(59 - i).padStart(2, "0")}Z` }),
+    );
+    const calls = setup({}, undefined, false, () => full);
+    await userEvent.click(await screen.findByRole("button", { name: /Title 1/ }));
+    await userEvent.click(await screen.findByText("[load more events]"));
+    await waitFor(() => expect(calls.events).toHaveLength(2));
+    expect(calls.events[0].before).toBeNull();
+    expect(calls.events[1].before).toEqual({ occurredUtc: "2026-12-01T10:00:10Z", seq: 51 });
   });
 
   it("pages groups with load more", async () => {
@@ -196,6 +259,34 @@ describe("EventsView", () => {
       await emit(EVENT_EVENTS_APPENDED, 5001);
     });
     expect(await screen.findByRole("button", { name: "2 new" })).toBeTruthy();
+  });
+
+  it("baselines the pill on the group's max seq, not its newest-occurred event", async () => {
+    const page = Array.from({ length: 50 }, (_, i) => ({
+      ...group(`p${i}`, 10 - (i % 5)),
+      maxSeq: 100 - i,
+    }));
+    setup({ initialConnection: "conn-a" }, (o) => (o === 0 ? page : []), false, () => [
+      ev("loaded", 90),
+    ]);
+    await screen.findByText("Title p0");
+    await userEvent.click(screen.getByRole("button", { name: "[load more]" }));
+    await act(async () => {
+      await emit(EVENT_UNVIEWED_CHANGED, 0);
+    });
+    await new Promise((r) => setTimeout(r, 450));
+    expect(screen.queryByRole("button", { name: /new$/ })).toBeNull();
+  });
+
+  it("closes the detail panel on Escape", async () => {
+    setup();
+    await userEvent.click(await screen.findByRole("button", { name: /Title 1/ }));
+    await userEvent.click(await screen.findByText("Title 1a"));
+    const mount = screen.getByTestId("event-detail-mount");
+    expect(within(mount).getByText("Title 1a")).toBeTruthy();
+    within(mount).getByRole("button", { name: "Close detail" }).focus();
+    await userEvent.keyboard("{Escape}");
+    expect(within(mount).queryByText("Title 1a")).toBeNull();
   });
 
   it("drops groups already shown when paging", async () => {

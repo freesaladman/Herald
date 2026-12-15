@@ -5,9 +5,9 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use herald_core::event::Event;
-use herald_core::store::{EventQuery, SubjectGroup, ValueCount};
+use herald_core::store::{EventCursor, EventQuery, SubjectGroup, ValueCount};
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
-use tokio::sync::broadcast::{self, error::RecvError, error::TryRecvError};
+use tokio::sync::watch;
 
 use crate::EngineHandle;
 use crate::commands::engine;
@@ -41,12 +41,12 @@ pub async fn query_subjects(
 pub async fn query_events(
     engine_h: State<'_, EngineHandle>,
     query: EventQuery,
-    before_seq: Option<u64>,
+    before: Option<EventCursor>,
     limit: u32,
 ) -> Result<Vec<Event>, String> {
     let store = engine(&engine_h)?.store();
     store
-        .query_events(&query, before_seq, limit)
+        .query_events(&query, before.as_ref(), limit)
         .await
         .map_err(|e| e.to_string())
 }
@@ -79,11 +79,11 @@ pub async fn get_event(
 pub struct EventsAppendedEmitter(Mutex<Option<tauri::async_runtime::JoinHandle<()>>>);
 
 impl EventsAppendedEmitter {
-    /// The engine is reloaded in place and never replaced, so one bus subscription lasts.
+    /// The engine is reloaded in place and never replaced, so one watch receiver lasts.
     pub fn spawn(app: &AppHandle) -> Self {
         let bus = app.state::<EngineHandle>().get().map(|e| e.bus());
         let handle = bus.map(|bus| {
-            let rx = bus.subscribe();
+            let rx = bus.stored_seq();
             let app = app.clone();
             tauri::async_runtime::spawn(debounce_loop(rx, APPEND_DEBOUNCE, move || {
                 emit_latest_seq(app.clone())
@@ -125,45 +125,17 @@ async fn emit_latest_seq(app: AppHandle) {
     }
 }
 
-/// Whether a bus receive should schedule an emit: persisted events do, transient ones (no
-/// seq) don't, and a lag means events were missed so the window must refresh anyway.
-fn triggers(r: &Result<std::sync::Arc<Event>, RecvError>) -> bool {
-    match r {
-        Ok(e) => e.seq.is_some(),
-        Err(_) => true,
-    }
-}
-
-/// Calls `emit` once per burst of persisted events, `delay` after the first one. Ends when the
-/// bus closes.
-async fn debounce_loop<F, Fut>(
-    mut rx: broadcast::Receiver<std::sync::Arc<Event>>,
-    delay: Duration,
-    emit: F,
-) where
+/// Calls `emit` once per burst of stored inserts, `delay` after the first one. Ends when the
+/// bus is dropped.
+async fn debounce_loop<F, Fut>(mut rx: watch::Receiver<u64>, delay: Duration, emit: F)
+where
     F: Fn() -> Fut,
     Fut: Future<Output = ()>,
 {
-    loop {
-        let first = rx.recv().await;
-        if matches!(first, Err(RecvError::Closed)) {
-            return;
-        }
-        if !triggers(&first) {
-            continue;
-        }
+    while rx.changed().await.is_ok() {
         tokio::time::sleep(delay).await;
-        // Everything that arrived during the delay is covered by this one emit.
-        loop {
-            match rx.try_recv() {
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Closed) => {
-                    emit().await;
-                    return;
-                }
-                Ok(_) | Err(TryRecvError::Lagged(_)) => {}
-            }
-        }
+        // Marks everything that arrived during the delay as seen: this one emit covers it.
+        rx.borrow_and_update();
         emit().await;
     }
 }
@@ -173,30 +145,10 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    use chrono::Utc;
-    use herald_core::event::{ConnectionRef, Event, event_types as t};
-
     use super::*;
 
-    fn event(seq: Option<u64>) -> Arc<Event> {
-        let now = Utc::now();
-        let mut e = Event::new(
-            ConnectionRef {
-                id: "c".into(),
-                provider: "fake".into(),
-            },
-            t::PR_COMPLETED,
-            now,
-            now,
-            "t",
-            "c:pr:1:1",
-        );
-        e.seq = seq;
-        Arc::new(e)
-    }
-
-    async fn run(sends: Vec<Option<u64>>, capacity: usize) -> u32 {
-        let (tx, rx) = broadcast::channel(capacity);
+    async fn run(updates: Vec<u64>) -> u32 {
+        let (tx, rx) = watch::channel(0);
         let count = Arc::new(AtomicU32::new(0));
         let c = count.clone();
         let task = tokio::spawn(debounce_loop(rx, Duration::from_millis(30), move || {
@@ -205,8 +157,8 @@ mod tests {
                 c.fetch_add(1, Ordering::SeqCst);
             }
         }));
-        for s in sends {
-            tx.send(event(s)).unwrap();
+        for u in updates {
+            tx.send_replace(u);
         }
         tokio::time::sleep(Duration::from_millis(150)).await;
         drop(tx);
@@ -215,17 +167,34 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn burst_of_persisted_events_emits_once() {
-        assert_eq!(run(vec![Some(1), Some(2), Some(3)], 16).await, 1);
+    async fn burst_of_stored_updates_emits_once() {
+        assert_eq!(run(vec![1, 2, 3]).await, 1);
+    }
+
+    // The bus updates the watch for ignore-level inserts too (no broadcast), so a lone update must emit.
+    #[tokio::test]
+    async fn lone_update_emits_and_later_one_emits_again() {
+        let (tx, rx) = watch::channel(0);
+        let count = Arc::new(AtomicU32::new(0));
+        let c = count.clone();
+        let task = tokio::spawn(debounce_loop(rx, Duration::from_millis(30), move || {
+            let c = c.clone();
+            async move {
+                c.fetch_add(1, Ordering::SeqCst);
+            }
+        }));
+        tx.send_replace(1);
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        tx.send_replace(2);
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        drop(tx);
+        task.await.unwrap();
+        assert_eq!(count.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]
-    async fn transient_events_do_not_emit() {
-        assert_eq!(run(vec![None, None], 16).await, 0);
-    }
-
-    #[tokio::test]
-    async fn lag_still_emits() {
-        assert_eq!(run(vec![None, None, None, None, None], 2).await, 1);
+    async fn no_update_does_not_emit() {
+        assert_eq!(run(vec![]).await, 0);
     }
 }

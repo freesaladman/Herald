@@ -634,9 +634,7 @@ body[data-route="main"] #root {
   display: flex;
   flex: none;
   flex-direction: column;
-  width: 180px;
   overflow-y: auto;
-  border-right: 1px solid var(--border);
 }
 
 .main-window .rail-item {
@@ -806,13 +804,37 @@ body[data-route="main"] #root {
   padding: 8px 12px;
 }
 
-.main-window .events-detail {
+.main-window .pane-sep {
   flex: none;
-  max-height: 40%;
-  min-height: 64px;
+  background: var(--border);
+  touch-action: none;
+}
+
+.main-window .pane-sep:hover,
+.main-window .pane-sep:focus-visible {
+  background: var(--accent);
+  outline: none;
+}
+
+.main-window .pane-sep-v {
+  width: 4px;
+  cursor: col-resize;
+}
+
+.main-window .pane-sep-h {
+  height: 4px;
+  cursor: row-resize;
+}
+
+.main-window .detail-close {
+  float: right;
+}
+
+.main-window .events-detail {
+  position: relative;
+  flex: none;
   padding: 8px 12px;
   overflow-y: auto;
-  border-top: 1px solid var(--border);
 }
 
 .main-window .event-detail {

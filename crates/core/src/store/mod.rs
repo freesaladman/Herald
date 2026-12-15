@@ -101,6 +101,14 @@ pub struct EventQuery {
     pub unviewed_only: bool,
 }
 
+/// Position in `query_events` order: events strictly older than this (or equal time, lower seq).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventCursor {
+    pub occurred_utc: DateTime<Utc>,
+    pub seq: u64,
+}
+
 /// Dotted camelCase path into the event JSON (`repo.name`, `actor.displayName`); matches by
 /// case-insensitive equality of the value as text.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -119,7 +127,9 @@ pub struct SubjectGroup {
     pub unviewed: u32,
     pub first_utc: DateTime<Utc>,
     pub last_utc: DateTime<Utc>,
-    /// The matching event with the highest seq.
+    /// Highest seq among the group's matching events (the UI uses it to detect new events).
+    pub max_seq: u64,
+    /// The matching event with the newest `occurred_utc` (highest seq on a tie).
     pub latest: Event,
 }
 
@@ -191,12 +201,12 @@ pub trait Store: Send + Sync + 'static {
         offset: u32,
         limit: u32,
     ) -> BoxFuture<'a, Result<Vec<SubjectGroup>>>;
-    /// Matching events, newest seq first, with `seq < before_seq`. Needs seq. Limit is clamped
-    /// to 1..=500.
+    /// Matching events, newest `occurred_utc` first (seq desc on a tie), strictly after `before` in
+    /// that order. Needs seq. Limit is clamped to 1..=500.
     fn query_events<'a>(
         &'a self,
         query: &'a EventQuery,
-        before_seq: Option<u64>,
+        before: Option<&'a EventCursor>,
         limit: u32,
     ) -> BoxFuture<'a, Result<Vec<Event>>>;
     /// Non-null values at a dotted camelCase event JSON path with their counts, by count desc then

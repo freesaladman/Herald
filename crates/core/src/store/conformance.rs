@@ -2,7 +2,9 @@
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
 
-use super::{EventQuery, FieldFilter, HookRun, HookRunQuery, Store, StoreError, Watermark};
+use super::{
+    EventCursor, EventQuery, FieldFilter, HookRun, HookRunQuery, Store, StoreError, Watermark,
+};
 use crate::event::{ActorKind, ConnectionRef, Event, Level, RepoRef};
 
 fn at(mins: i64) -> DateTime<Utc> {
@@ -35,6 +37,7 @@ pub async fn run(store: &dyn Store) {
     seq_contract(store).await;
     pane_levels(store).await;
     query_api(store).await;
+    events_order_by_occurred_with_cursor_paging(store).await;
     hook_runs_query(store).await;
 }
 
@@ -313,6 +316,51 @@ fn qevent(id: &str, mins: i64, subject: &str, ty: &str, repo: &str, title: &str)
     e
 }
 
+async fn events_order_by_occurred_with_cursor_paging(store: &dyn Store) {
+    // Inserted newest-first-ish: seq order differs from time order, with a tie at 502.
+    for (id, mins) in [
+        ("o-2", 502),
+        ("o-1", 501),
+        ("o-3", 503),
+        ("o-2b", 502),
+        ("o-0", 500),
+    ] {
+        let e = qevent(id, mins, "os:1", "pr.comment", "r", "t");
+        let mut e = e;
+        e.connection.id = "oc".into();
+        assert!(store.insert_event_if_new(&e).await.unwrap().is_some());
+    }
+    let q = EventQuery {
+        connection: Some("oc".into()),
+        ..Default::default()
+    };
+    let all = store.query_events(&q, None, 100).await.unwrap();
+    assert_eq!(ids(&all), ["o-3", "o-2b", "o-2", "o-1", "o-0"]);
+    let mut paged = Vec::new();
+    let mut cursor: Option<EventCursor> = None;
+    loop {
+        let page = store.query_events(&q, cursor.as_ref(), 1).await.unwrap();
+        let Some(last) = page.last() else { break };
+        cursor = Some(EventCursor {
+            occurred_utc: last.occurred_utc,
+            seq: last.seq.unwrap(),
+        });
+        paged.extend(page.iter().map(|e| e.id.clone()));
+    }
+    assert_eq!(paged, ["o-3", "o-2b", "o-2", "o-1", "o-0"]);
+    let groups = store.query_subjects(&q, 0, 10).await.unwrap();
+    assert_eq!(groups[0].latest.id, "o-3");
+    assert_eq!(groups[0].last_utc, at(503));
+    // o-0 was inserted last: highest seq, though not the newest-occurred.
+    let o0 = all.iter().find(|e| e.id == "o-0").unwrap().seq.unwrap();
+    assert_eq!(groups[0].max_seq, o0);
+    assert!(o0 > groups[0].latest.seq.unwrap());
+    let mut tied = q.clone();
+    tied.before_utc = Some(at(503));
+    let groups = store.query_subjects(&tied, 0, 10).await.unwrap();
+    assert_eq!(groups[0].latest.id, "o-2b");
+}
+
 async fn query_api(store: &dyn Store) {
     let mut other = qevent(
         "q-other",
@@ -398,11 +446,14 @@ async fn query_api(store: &dyn Store) {
         q
     };
     let events = store.query_events(&base, None, 100).await.unwrap();
-    assert_eq!(ids(&events), ["q-ign", "q-b1", "q-a2", "q-a1"]);
-    let before = events[1].seq;
+    assert_eq!(ids(&events), ["q-ign", "q-a2", "q-b1", "q-a1"]);
+    let before = EventCursor {
+        occurred_utc: events[1].occurred_utc,
+        seq: events[1].seq.unwrap(),
+    };
     assert_eq!(
-        ids(&store.query_events(&base, before, 100).await.unwrap()),
-        ["q-a2", "q-a1"]
+        ids(&store.query_events(&base, Some(&before), 100).await.unwrap()),
+        ["q-b1", "q-a1"]
     );
     assert_eq!(store.query_events(&base, None, 2).await.unwrap().len(), 2);
 
@@ -419,7 +470,7 @@ async fn query_api(store: &dyn Store) {
             q.before_utc = Some(at(405));
         }))
         .await,
-        "q-b1,q-a2"
+        "q-a2,q-b1"
     );
     assert_eq!(
         got(q(&|q| q.types = vec!["pr.*".into(), "build.failed".into()])).await,
@@ -470,7 +521,7 @@ async fn query_api(store: &dyn Store) {
             q.unviewed_only = true;
         }))
         .await,
-        "q-b1,q-a2"
+        "q-a2,q-b1"
     );
 
     let values = store

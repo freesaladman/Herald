@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+} from "react";
 import {
   ApiError,
   distinctValues,
@@ -8,6 +16,7 @@ import {
   queryEvents,
   querySubjects,
   type ConnectionStatus,
+  type EventCursor,
   type Event,
   type EventQuery,
   type Level,
@@ -21,6 +30,15 @@ import { hasToken, parseQuery, setToken, toggleToken } from "./query";
 const GROUP_PAGE = 50;
 const EVENT_PAGE = 50;
 const DEBOUNCE_MS = 300;
+const RAIL_KEY = "herald.main.railWidth";
+const DETAIL_KEY = "herald.main.detailHeight";
+const RAIL_MIN = 140;
+const RAIL_MAX = 480;
+const RAIL_DEFAULT = 180;
+const DETAIL_MIN = 120;
+const DETAIL_MAX_FRACTION = 0.7;
+const DETAIL_DEFAULT = 200;
+const KEY_STEP = 16;
 const LEVELS: readonly Level[] = ["alert", "pane", "ignore"];
 const PRESETS = [
   { label: "1d", days: 1 },
@@ -57,6 +75,82 @@ function cell(event: Event, path: string): string {
   return path === "occurredUtc" && v ? localTime(v) : v;
 }
 
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function readSize(key: string, fallback: number): number {
+  try {
+    const n = Number(localStorage.getItem(key));
+    return Number.isFinite(n) && n > 0 ? n : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function saveSize(key: string, value: number) {
+  try {
+    localStorage.setItem(key, String(Math.round(value)));
+  } catch {
+    // storage unavailable; the size just won't persist
+  }
+}
+
+interface SeparatorProps {
+  label: string;
+  orientation: "vertical" | "horizontal";
+  value: number;
+  min: number;
+  max: number;
+  onResize: (next: number) => void;
+  /** True when the handle sits on the leading edge of the pane it resizes. */
+  leading?: boolean;
+}
+
+// A vertical separator splits left/right (width); a horizontal one splits top/bottom (height).
+function Separator({ label, orientation, value, min, max, onResize, leading }: SeparatorProps) {
+  const drag = useRef<{ start: number; value: number } | null>(null);
+  const vertical = orientation === "vertical";
+  const sign = leading ? -1 : 1;
+  const axis = (e: PointerEvent) => (vertical ? e.clientX : e.clientY);
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    const grow = vertical ? "ArrowRight" : "ArrowUp";
+    const shrink = vertical ? "ArrowLeft" : "ArrowDown";
+    if (e.key !== grow && e.key !== shrink) return;
+    e.preventDefault();
+    onResize(clamp(value + (e.key === grow ? KEY_STEP : -KEY_STEP), min, max));
+  };
+
+  return (
+    <div
+      role="separator"
+      tabIndex={0}
+      className={vertical ? "pane-sep pane-sep-v" : "pane-sep pane-sep-h"}
+      aria-label={label}
+      aria-orientation={orientation}
+      aria-valuenow={Math.round(value)}
+      aria-valuemin={min}
+      aria-valuemax={Number.isFinite(max) ? Math.round(max) : undefined}
+      onKeyDown={onKeyDown}
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        drag.current = { start: axis(e), value };
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current;
+        if (d) onResize(clamp(d.value + sign * (axis(e) - d.start), min, max));
+      }}
+      onPointerUp={() => {
+        drag.current = null;
+      }}
+      onPointerCancel={() => {
+        drag.current = null;
+      }}
+    />
+  );
+}
+
 interface Expanded {
   events: Event[];
   done: boolean;
@@ -71,10 +165,19 @@ interface Props {
 
 export function EventsView({ initialConnection, onSelectEvent }: Props) {
   const [connections, setConnections] = useState<ConnectionStatus[]>([]);
-  const [text, setText] = useState(
+  // Chip, rail and date state lives in a hidden token string (see query.ts); the filter box is separate plain text.
+  const [applied, setApplied] = useState(
     initialConnection ? setToken("", "conn", initialConnection) : "",
   );
-  const [applied, setApplied] = useState(text);
+  const [filter, setFilter] = useState("");
+  const [appliedFilter, setAppliedFilter] = useState("");
+  const [railWidth, setRailWidth] = useState(() =>
+    clamp(readSize(RAIL_KEY, RAIL_DEFAULT), RAIL_MIN, RAIL_MAX),
+  );
+  const [detailHeight, setDetailHeight] = useState(() =>
+    Math.max(DETAIL_MIN, readSize(DETAIL_KEY, DETAIL_DEFAULT)),
+  );
+  const [viewHeight, setViewHeight] = useState(0);
   const [groups, setGroups] = useState<SubjectGroup[]>([]);
   const [loading, setLoading] = useState(true);
   const [moreLoading, setMoreLoading] = useState(false);
@@ -89,6 +192,7 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
   const [reloadTick, setReloadTick] = useState(0);
 
   const listRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLDivElement>(null);
   const reqRef = useRef(0);
   const loadedKeyRef = useRef<string | null>(null);
   const scrolledRef = useRef(false);
@@ -109,15 +213,24 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
   }, []);
 
   useEffect(() => {
-    if (text === applied) return;
-    const t = setTimeout(() => setApplied(text), DEBOUNCE_MS);
+    if (filter === appliedFilter) return;
+    const t = setTimeout(() => setAppliedFilter(filter.trim()), DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [text, applied]);
+  }, [filter, appliedFilter]);
 
-  const commit = (next: string) => {
-    setText(next);
-    setApplied(next);
-  };
+  useEffect(() => {
+    const el = mainRef.current;
+    if (!el) return;
+    const measure = () => setViewHeight(el.getBoundingClientRect().height);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const commit = setApplied;
+  const text = applied;
 
   const base = parseQuery(applied);
   const connectionId = base.query.connection ?? "";
@@ -127,7 +240,9 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
   const scopePath = def.scope?.path;
   const columns = def.columns;
   const parsed = parseQuery(applied, scopePath);
-  const queryKey = JSON.stringify(parsed.query);
+  const queryKey = JSON.stringify(
+    appliedFilter ? { ...parsed.query, text: appliedFilter } : parsed.query,
+  );
   const query = useMemo(() => JSON.parse(queryKey) as EventQuery, [queryKey]);
 
   useEffect(() => {
@@ -150,7 +265,9 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
       const token = (eventsReqRef.current[key] ?? 0) + 1;
       eventsReqRef.current[key] = token;
       const prev = expandedRef.current[key];
-      const before = reset ? null : (prev?.events[prev.events.length - 1]?.seq ?? null);
+      const last = reset ? undefined : prev?.events[prev.events.length - 1];
+      const before: EventCursor | null =
+        last?.seq != null ? { occurredUtc: last.occurredUtc, seq: last.seq } : null;
       setExpanded((m) => ({
         ...m,
         [key]: {
@@ -202,7 +319,7 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
         setPill({ n: 0, more: false });
         setPillTick(0);
         pagedRef.current = false;
-        baselineRef.current = Math.max(0, ...g.map((x) => x.latest.seq ?? 0));
+        baselineRef.current = Math.max(0, ...g.map((x) => x.maxSeq ?? 0));
         if (loadedKeyRef.current === queryKey) {
           for (const key of Object.keys(expandedRef.current)) void loadEvents(key, true);
         }
@@ -280,7 +397,7 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
       pagedRef.current = true;
       baselineRef.current = Math.max(
         baselineRef.current,
-        ...g.map((x) => x.latest.seq ?? 0),
+        ...g.map((x) => x.maxSeq ?? 0),
       );
       setGroups((cur) => {
         const seen = new Set(cur.map((x) => x.subjectKey));
@@ -316,6 +433,17 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
     setReloadTick((t) => t + 1);
   };
 
+  const detailMax = viewHeight > 0 ? viewHeight * DETAIL_MAX_FRACTION : Infinity;
+  const detailShown = Math.max(DETAIL_MIN, Math.min(detailHeight, detailMax));
+  const resizeRail = (n: number) => {
+    setRailWidth(n);
+    saveSize(RAIL_KEY, n);
+  };
+  const resizeDetail = (n: number) => {
+    setDetailHeight(n);
+    saveSize(DETAIL_KEY, n);
+  };
+
   const gridStyle = {
     gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr)) 56px 72px 150px`,
   };
@@ -324,7 +452,11 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
 
   return (
     <div className="events-view">
-      <nav className="events-rail" aria-label="Connections">
+      <nav
+        className="events-rail"
+        aria-label="Connections"
+        style={{ width: railWidth }}
+      >
         <button
           type="button"
           className={connectionId === "" ? "rail-item rail-active" : "rail-item"}
@@ -347,7 +479,15 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
           </button>
         ))}
       </nav>
-      <div className="events-main">
+      <Separator
+        label="Resize connections"
+        orientation="vertical"
+        value={railWidth}
+        min={RAIL_MIN}
+        max={RAIL_MAX}
+        onResize={resizeRail}
+      />
+      <div className="events-main" ref={mainRef}>
         <div className="events-bar">
           {def.scope && connectionId && (
             <select
@@ -437,10 +577,10 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
           <input
             type="text"
             className="events-search"
-            aria-label="Search events"
-            placeholder="search, key:value tokens"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
+            aria-label="Filter"
+            placeholder="filter titles..."
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
           />
         </div>
 
@@ -553,9 +693,35 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
           )}
         </div>
 
-        <div className="events-detail" data-testid="event-detail-mount">
+        <Separator
+          label="Resize detail"
+          orientation="horizontal"
+          value={detailShown}
+          min={DETAIL_MIN}
+          max={detailMax}
+          leading
+          onResize={resizeDetail}
+        />
+        <div
+          className="events-detail"
+          data-testid="event-detail-mount"
+          style={{ height: detailShown }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && selected) setSelected(null);
+          }}
+        >
           {selected ? (
-            <EventDetail event={selected} />
+            <>
+              <button
+                type="button"
+                className="btn btn-ghost btn-muted detail-close"
+                aria-label="Close detail"
+                onClick={() => setSelected(null)}
+              >
+                [x]
+              </button>
+              <EventDetail event={selected} />
+            </>
           ) : (
             <div className="muted">select an event</div>
           )}

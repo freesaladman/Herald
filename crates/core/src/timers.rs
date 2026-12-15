@@ -231,7 +231,8 @@ mod tests {
     use crate::local_repos::LocalIndex;
     use crate::store::SqliteStore;
     use crate::store::{
-        EventQuery, HookRun, HookRunQuery, HookRunRecord, SubjectGroup, ValueCount, Watermark,
+        EventCursor, EventQuery, HookRun, HookRunQuery, HookRunRecord, SubjectGroup, ValueCount,
+        Watermark,
     };
     use futures_util::future::BoxFuture;
     use std::collections::BTreeMap;
@@ -395,10 +396,10 @@ mod tests {
         fn query_events<'a>(
             &'a self,
             query: &'a EventQuery,
-            before_seq: Option<u64>,
+            before: Option<&'a EventCursor>,
             limit: u32,
         ) -> BoxFuture<'a, Result<Vec<Event>, StoreError>> {
-            self.inner.query_events(query, before_seq, limit)
+            self.inner.query_events(query, before, limit)
         }
         fn distinct_values<'a>(
             &'a self,

@@ -76,31 +76,20 @@ Tray menu: Open Herald (the main window), Open (the pane), Snooze (30 min, 1 hou
 
 Herald has two surfaces.
 
-- **Pane** (tray "Open"): the inbox of unviewed records. Mark records viewed, see banners (no connections, a connection that needs credentials, a disabled source, a config error), the update footer, and a **browse** button. Banners and the **cfg** button deep-link into the main window's Connections tab.
-- **Main window** (tray "Open Herald", or the pane's **browse**): three tabs, Events, Hooks and Connections. Connections is where you add, edit, store credentials for and test connections.
+- **Pane** (tray "Open"): the inbox of unviewed records. Mark records viewed, see banners (no connections, a connection that needs credentials, a disabled source, a config error), the update footer, and a single **app** button that opens the main window (Events tab). Banners deep-link into the main window's Connections tab (or the add-connection wizard).
+- **Main window** (tray "Open Herald", or the pane's **app** button): three tabs, Events, Hooks and Connections. Connections is where you add, edit, store credentials for and test connections.
 
 ### Events tab
 
 Browse every stored event, including `pane` and `ignore` level ones.
 
-- Filters: a connection rail, a provider scope dropdown (repositories or projects), date presets (1d, 7d, 30d, all, or a custom range) and level and type chips.
+- Filters: the Filter box, a connection rail, a provider scope dropdown (repositories or projects), date presets (1d, 7d, 30d, all, or a custom range) and level and type chips.
 - Rows are grouped by subject (a PR, a branch, a pipeline run). Open a group to see its events. The list updates live as events arrive.
+- Drag the rail and the detail panel edges to resize them; sizes are remembered. The detail panel has a close button.
+- Events at `ignore` level also appear live in the window.
 - Browsing never marks anything viewed. **Open** does, and fires `record.activated` hooks like a pane click.
 
-The search box takes tokens; whatever is left is free text. Quote values with spaces.
-
-| Token | Meaning |
-| --- | --- |
-| `conn:<id>` | connection id |
-| `scope:<value>` | provider scope (repository, project) |
-| `type:<glob>` | event type; `*` is a wildcard; repeatable (any of) |
-| `level:<level>` | `alert`, `pane` or `ignore` |
-| `actor:<text>` | actor display name |
-| `after:YYYY-MM-DD` / `before:YYYY-MM-DD` | local dates; `before` includes that whole day |
-| `is:unviewed` | only unviewed events |
-| `<dotted.path>:value` | any event JSON path, e.g. `pr.id:42` or `data.isMe:true` |
-
-Example: `conn:work type:pr.* actor:"Alex Example" after:2026-12-01 is:unviewed build`.
+The **Filter** box is a case-insensitive substring match over titles, subtitles, actor and subject.
 
 #### Event detail
 

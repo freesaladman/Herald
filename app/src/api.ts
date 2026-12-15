@@ -243,6 +243,7 @@ export interface SubjectGroup {
   unviewed: number;
   firstUtc: string;
   lastUtc: string;
+  maxSeq: number;
   latest: Event;
 }
 
@@ -385,11 +386,16 @@ export const querySubjects = (
   offset: number,
   limit: number,
 ) => call<SubjectGroup[]>("query_subjects", { query, offset, limit });
+/** Position in query_events order (newest occurred first, seq breaks ties). */
+export interface EventCursor {
+  occurredUtc: string;
+  seq: number;
+}
 export const queryEvents = (
   query: EventQuery,
-  beforeSeq: number | null,
+  before: EventCursor | null,
   limit: number,
-) => call<Event[]>("query_events", { query, beforeSeq, limit });
+) => call<Event[]>("query_events", { query, before, limit });
 export const distinctValues = (
   connection: string | null,
   path: string,

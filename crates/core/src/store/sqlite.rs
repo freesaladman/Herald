@@ -10,8 +10,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use super::{
-    EventQuery, HookRun, HookRunQuery, HookRunRecord, Result, Store, StoreError, SubjectGroup,
-    ValueCount, Watermark,
+    EventCursor, EventQuery, HookRun, HookRunQuery, HookRunRecord, Result, Store, StoreError,
+    SubjectGroup, ValueCount, Watermark,
 };
 use crate::event::Event;
 
@@ -696,19 +696,22 @@ impl SqliteStore {
     fn query_events_page(
         &self,
         query: &EventQuery,
-        before_seq: Option<u64>,
+        before: Option<&EventCursor>,
         limit: u32,
     ) -> Result<Vec<Event>> {
         self.require_seq()?;
         let mut w = Where::from_query(query, self.listed_column())?;
-        if let Some(b) = before_seq {
-            let i = w.bind(i64::try_from(b).unwrap_or(i64::MAX));
-            w.clauses.push(format!("seq < ?{i}"));
+        if let Some(c) = before {
+            let t = w.bind(ts(c.occurred_utc));
+            let s = w.bind(i64::try_from(c.seq).unwrap_or(i64::MAX));
+            w.clauses.push(format!(
+                "(occurred_utc < ?{t} OR (occurred_utc = ?{t} AND seq < ?{s}))"
+            ));
         }
         let l = w.bind(i64::from(clamp_limit(limit)));
         self.select_events(
             &format!(
-                "SELECT json, {{seq}} FROM events WHERE {} ORDER BY seq DESC LIMIT ?{l}",
+                "SELECT json, {{seq}} FROM events WHERE {} ORDER BY occurred_utc DESC, seq DESC LIMIT ?{l}",
                 w.sql()
             ),
             rusqlite::params_from_iter(w.params),
@@ -725,15 +728,16 @@ impl SqliteStore {
         let mut w = Where::from_query(query, self.listed_column())?;
         let l = w.bind(i64::from(clamp_limit(limit)));
         let o = w.bind(i64::from(offset));
+        // k sorts by occurred_utc then seq: ts() writes fixed-width text, so MAX(k) is the newest row.
         let sql = format!(
-            "SELECT g.subject_key, g.n, g.unviewed, g.first_utc, g.last_utc, e.json, e.seq
+            "SELECT g.subject_key, g.n, g.unviewed, g.first_utc, g.last_utc, g.max_seq, e.json, e.seq
              FROM (SELECT subject_key, COUNT(*) AS n, SUM({listed} = 1 AND viewed_utc IS NULL) AS unviewed,
                           MIN(occurred_utc) AS first_utc, MAX(occurred_utc) AS last_utc,
-                          MAX(seq) AS max_seq
-                   FROM events WHERE {} GROUP BY subject_key) g
-             JOIN events e ON e.seq = g.max_seq
+                          MAX(seq) AS max_seq, MAX(occurred_utc || printf('%020d', seq)) AS k
+                   FROM events WHERE {w} GROUP BY subject_key) g
+             JOIN events e ON e.seq = CAST(substr(g.k, -20) AS INTEGER)
              ORDER BY g.last_utc DESC, g.subject_key LIMIT ?{l} OFFSET ?{o}",
-            w.sql(),
+            w = w.sql(),
             listed = self.listed_column()
         );
         let conn = self.lock()?;
@@ -745,13 +749,14 @@ impl SqliteStore {
                 r.get::<_, u32>(2)?,
                 r.get::<_, String>(3)?,
                 r.get::<_, String>(4)?,
-                r.get::<_, String>(5)?,
-                r.get::<_, i64>(6)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, i64>(7)?,
             ))
         })?;
         let mut out = Vec::new();
         for row in rows {
-            let (subject_key, count, unviewed, first, last, json, seq) = row?;
+            let (subject_key, count, unviewed, first, last, max_seq, json, seq) = row?;
             let mut latest: Event = serde_json::from_str(&json)?;
             latest.seq = Some(seq.cast_unsigned());
             out.push(SubjectGroup {
@@ -760,6 +765,7 @@ impl SqliteStore {
                 unviewed,
                 first_utc: parse_ts(&first)?,
                 last_utc: parse_ts(&last)?,
+                max_seq: max_seq.cast_unsigned(),
                 latest,
             });
         }
@@ -1090,11 +1096,12 @@ impl Store for SqliteStore {
     fn query_events<'a>(
         &'a self,
         query: &'a EventQuery,
-        before_seq: Option<u64>,
+        before: Option<&'a EventCursor>,
         limit: u32,
     ) -> BoxFuture<'a, Result<Vec<Event>>> {
         let query = query.clone();
-        self.blocking(move |s| s.query_events_page(&query, before_seq, limit))
+        let before = before.copied();
+        self.blocking(move |s| s.query_events_page(&query, before.as_ref(), limit))
     }
 
     fn distinct_values<'a>(

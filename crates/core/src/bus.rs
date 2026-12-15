@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, RwLock};
 
-use tokio::sync::{Mutex, broadcast};
+use tokio::sync::{Mutex, broadcast, watch};
 
 use crate::classify::Classifier;
 use crate::event::{Event, Level};
@@ -16,6 +16,8 @@ pub struct Bus {
     classifier: RwLock<Arc<Classifier>>,
     local_index: RwLock<Arc<LocalIndex>>,
     tx: broadcast::Sender<Arc<Event>>,
+    /// Seq of the latest stored insert, ignore-level included. Starts at 0, not the store's latest (construction is sync).
+    stored_tx: Arc<watch::Sender<u64>>,
     /// Held across insert and send so broadcast order matches seq order. Async because it spans an await.
     publish_order: Arc<Mutex<()>>,
 }
@@ -28,11 +30,13 @@ const _: fn() = || {
 impl Bus {
     pub fn new(store: Arc<dyn Store>, classifier: Classifier, local_index: LocalIndex) -> Bus {
         let (tx, _) = broadcast::channel(CAPACITY);
+        let (stored_tx, _) = watch::channel(0);
         Bus {
             store,
             classifier: RwLock::new(Arc::new(classifier)),
             local_index: RwLock::new(Arc::new(local_index)),
             tx,
+            stored_tx: Arc::new(stored_tx),
             publish_order: Arc::new(Mutex::new(())),
         }
     }
@@ -54,12 +58,15 @@ impl Bus {
         // commit and the broadcast: a committed seq must always reach subscribers.
         let store = self.store.clone();
         let tx = self.tx.clone();
+        let stored_tx = self.stored_tx.clone();
         let order = self.publish_order.clone();
         tokio::spawn(async move {
             let _order = order.lock_owned().await;
             match store.insert_event_if_new(&e).await {
                 Ok(Some(seq)) => {
                     e.seq = Some(seq);
+                    // Before the level check: ignored events are stored too. Works with no receivers.
+                    stored_tx.send_replace(seq);
                     let e = Arc::new(e);
                     // Ignored events are stored but never broadcast. A send error only means no subscribers.
                     if e.level != Level::Ignore {
@@ -91,6 +98,11 @@ impl Bus {
 
     pub fn subscribe(&self) -> broadcast::Receiver<Arc<Event>> {
         self.tx.subscribe()
+    }
+
+    /// Latest stored seq, updated on every new insert including ignore-level events (which are never broadcast).
+    pub fn stored_seq(&self) -> watch::Receiver<u64> {
+        self.stored_tx.subscribe()
     }
 
     pub fn set_classifier(&self, c: Classifier) {
@@ -129,7 +141,8 @@ mod tests {
     use crate::provider::ProviderRegistry;
     use crate::store::SqliteStore;
     use crate::store::{
-        EventQuery, HookRun, HookRunQuery, HookRunRecord, SubjectGroup, ValueCount, Watermark,
+        EventCursor, EventQuery, HookRun, HookRunQuery, HookRunRecord, SubjectGroup, ValueCount,
+        Watermark,
     };
     use crate::testing::{FakeProvider, FakeProviderFactory};
     use chrono::{DateTime, Utc};
@@ -257,10 +270,10 @@ mod tests {
         fn query_events<'a>(
             &'a self,
             query: &'a EventQuery,
-            before_seq: Option<u64>,
+            before: Option<&'a EventCursor>,
             limit: u32,
         ) -> BoxFuture<'a, Result<Vec<Event>, StoreError>> {
-            self.0.query_events(query, before_seq, limit)
+            self.0.query_events(query, before, limit)
         }
         fn distinct_values<'a>(
             &'a self,
@@ -460,6 +473,26 @@ mod tests {
         let transient = bus.publish_transient(event("ui:1"));
         assert_eq!(transient.level, Level::Ignore);
         assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn stored_seq_tracks_inserts_including_ignored() {
+        let bus = bus(classifier(&[("pr", "ignore")]), LocalIndex::empty());
+        let mut rx = bus.subscribe();
+        let seq = bus.stored_seq();
+        assert_eq!(*seq.borrow(), 0);
+
+        let first = bus.publish(event("c:1")).await.unwrap();
+        assert_eq!(*seq.borrow(), first.seq.unwrap());
+        assert!(rx.try_recv().is_err());
+
+        bus.set_classifier(classifier(&[]));
+        let second = bus.publish(event("c:2")).await.unwrap();
+        assert_eq!(*seq.borrow(), second.seq.unwrap());
+        assert_eq!(rx.recv().await.unwrap().id, "c:2");
+
+        assert!(bus.publish(event("c:2")).await.is_none());
+        assert_eq!(*seq.borrow(), second.seq.unwrap());
     }
 
     #[tokio::test]

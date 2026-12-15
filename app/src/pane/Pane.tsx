@@ -249,18 +249,10 @@ export function Pane() {
         <button
           type="button"
           className="btn btn-ghost btn-muted"
-          aria-label="Browse"
+          aria-label="app: open Herald"
           onClick={() => void openMain()}
         >
-          browse
-        </button>
-        <button
-          type="button"
-          className="btn btn-ghost btn-muted"
-          aria-label="Settings"
-          onClick={() => void openMain({ section: "connections" })}
-        >
-          cfg
+          app
         </button>
       </header>
       {ui && (

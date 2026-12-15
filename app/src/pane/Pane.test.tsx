@@ -255,13 +255,11 @@ describe("Pane", () => {
       calls.filter((c) => c.cmd === "open_main_window").map((c) => c.args);
     await user.click(await screen.findByText("Add a personal access token for a"));
     await user.click(screen.getByText("Personal access token for b was rejected"));
-    await user.click(screen.getByRole("button", { name: "Settings" }));
-    await user.click(screen.getByRole("button", { name: "Browse" }));
-    await waitFor(() => expect(navs()).toHaveLength(4));
+    await user.click(screen.getByRole("button", { name: "app: open Herald" }));
+    await waitFor(() => expect(navs()).toHaveLength(3));
     expect(navs()).toEqual([
       { nav: { section: "connections", connection: "a" } },
       { nav: { section: "connections", connection: "b" } },
-      { nav: { section: "connections" } },
       { nav: null },
     ]);
     unmount();

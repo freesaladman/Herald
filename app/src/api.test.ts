@@ -31,6 +31,12 @@ describe("command wrappers", () => {
       "activate_record",
       { id: "a" },
     ],
+    [
+      "queryEvents",
+      () => api.queryEvents({}, { occurredUtc: "2026-12-01T10:00:00Z", seq: 5 }, 50),
+      "query_events",
+      { query: {}, before: { occurredUtc: "2026-12-01T10:00:00Z", seq: 5 }, limit: 50 },
+    ],
     ["getUiState", () => api.getUiState(), "get_ui_state", undefined],
     ["setPinned", () => api.setPinned(true), "set_pinned", { pinned: true }],
     [

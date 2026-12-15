@@ -145,7 +145,7 @@ describe("EventsView", () => {
     await userEvent.click(await screen.findByRole("button", { name: /Title 1/ }));
     await userEvent.click(await screen.findByText("Title 1a"));
     const mount = screen.getByTestId("event-detail-mount");
-    expect(within(mount).getByText("Title 1a")).toBeTruthy();
+    expect(within(mount).getAllByText("Title 1a").length).toBeGreaterThan(0);
     await userEvent.click(screen.getByRole("button", { name: "Close detail" }));
     expect(within(mount).queryByText("Title 1a")).toBeNull();
     expect(within(mount).getByText("select an event")).toBeTruthy();
@@ -197,7 +197,7 @@ describe("EventsView", () => {
     expect(calls.events[0].query.subjectKey).toBe("pr:1");
     await userEvent.click(screen.getByText("Title 1a"));
     const mount = screen.getByTestId("event-detail-mount");
-    expect(within(mount).getByText("Title 1a")).toBeTruthy();
+    expect(within(mount).getAllByText("Title 1a").length).toBeGreaterThan(0);
   });
 
   it("pages a group's events with the cursor of the last loaded event", async () => {
@@ -283,7 +283,7 @@ describe("EventsView", () => {
     await userEvent.click(await screen.findByRole("button", { name: /Title 1/ }));
     await userEvent.click(await screen.findByText("Title 1a"));
     const mount = screen.getByTestId("event-detail-mount");
-    expect(within(mount).getByText("Title 1a")).toBeTruthy();
+    expect(within(mount).getAllByText("Title 1a").length).toBeGreaterThan(0);
     within(mount).getByRole("button", { name: "Close detail" }).focus();
     await userEvent.keyboard("{Escape}");
     expect(within(mount).queryByText("Title 1a")).toBeNull();

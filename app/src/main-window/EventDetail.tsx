@@ -104,11 +104,23 @@ function Confirm({
 const RUN_PAGE = 20;
 
 // Keyed by event id so state resets on selection change.
-export function EventDetail({ event }: { event: Event }) {
-  return <EventDetailBody key={event.id} event={event} />;
+export function EventDetail({
+  event,
+  onClose,
+}: {
+  event: Event;
+  onClose: () => void;
+}) {
+  return <EventDetailBody key={event.id} event={event} onClose={onClose} />;
 }
 
-function EventDetailBody({ event }: { event: Event }) {
+function EventDetailBody({
+  event,
+  onClose,
+}: {
+  event: Event;
+  onClose: () => void;
+}) {
   const [runs, setRuns] = useState<HookRunRecord[]>([]);
   const [moreRuns, setMoreRuns] = useState(false);
   const [explain, setExplain] = useState<HookExplain[]>([]);
@@ -231,7 +243,10 @@ function EventDetailBody({ event }: { event: Event }) {
 
   return (
     <div className="event-detail">
-      <div className="detail-actions">
+      <div className="detail-header">
+        <span className="detail-title" title={event.title}>
+          {event.title}
+        </span>
         <button
           type="button"
           className="btn"
@@ -240,76 +255,86 @@ function EventDetailBody({ event }: { event: Event }) {
         >
           Open
         </button>
+        <button
+          type="button"
+          className="btn btn-ghost btn-muted"
+          aria-label="Close detail"
+          onClick={onClose}
+        >
+          [x]
+        </button>
       </div>
-      {error && (
-        <div className="detail-error" role="alert">
-          {error}
-        </div>
-      )}
-      <dl className="detail-fields">
-        {fields.map(([k, v]) => (
-          <div key={k}>
-            <dt>{k}</dt>
-            <dd>{v}</dd>
+      <div className="detail-body">
+        {error && (
+          <div className="detail-error" role="alert">
+            {error}
+          </div>
+        )}
+        <dl className="detail-fields">
+          {fields.map(([k, v]) => (
+            <div key={k}>
+              <dt>{k}</dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
+        </dl>
+
+        <h3 className="detail-h">Hooks (dry run)</h3>
+        {explain.length === 0 && <div className="muted">no hooks configured</div>}
+        {explain.map((x) => (
+          <div key={x.hook} className="detail-hook">
+            <div>
+              {`${x.hook} | ${x.enabled ? "enabled" : "disabled"} | ${
+                x.matched ? "matched" : "not matched"
+              }`}
+            </div>
+            {x.reason && <div className="muted">{x.reason}</div>}
+            {x.argv && <pre className="detail-pre">{x.argv.join("\n")}</pre>}
+            {x.openUrl && <pre className="detail-pre">{x.openUrl}</pre>}
+            {x.error && <div className="detail-error">{x.error}</div>}
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={running !== null || previewing || confirm !== null}
+              onClick={(e) => void preview(x.hook, e.currentTarget)}
+            >
+              {`Run now ${x.hook}`}
+            </button>
           </div>
         ))}
-      </dl>
-
-      <h3 className="detail-h">Hooks (dry run)</h3>
-      {explain.length === 0 && <div className="muted">no hooks configured</div>}
-      {explain.map((x) => (
-        <div key={x.hook} className="detail-hook">
-          <div>
-            {`${x.hook} | ${x.enabled ? "enabled" : "disabled"} | ${
-              x.matched ? "matched" : "not matched"
-            }`}
+        {confirm && (
+          <Confirm
+            preview={confirm}
+            running={running !== null}
+            onRun={() => void run()}
+            onCancel={() => setConfirm(null)}
+          />
+        )}
+        {runError && (
+          <div className="detail-error" role="alert">
+            {runError}
           </div>
-          {x.reason && <div className="muted">{x.reason}</div>}
-          {x.argv && <pre className="detail-pre">{x.argv.join("\n")}</pre>}
-          {x.openUrl && <pre className="detail-pre">{x.openUrl}</pre>}
-          {x.error && <div className="detail-error">{x.error}</div>}
-          <button
-            type="button"
-            className="btn btn-ghost"
-            disabled={running !== null || previewing || confirm !== null}
-            onClick={(e) => void preview(x.hook, e.currentTarget)}
-          >
-            {`Run now ${x.hook}`}
+        )}
+        {result && (
+          <div className="detail-result" aria-label="Run result">
+            <RunLine run={result} />
+          </div>
+        )}
+
+        <h3 className="detail-h">Hook runs</h3>
+        {runs.length === 0 && <div className="muted">no runs</div>}
+        {runs.map((r) => (
+          <RunLine key={r.id} run={r} />
+        ))}
+        {moreRuns && (
+          <button type="button" className="btn btn-ghost" onClick={() => void loadMoreRuns()}>
+            Load more
           </button>
-        </div>
-      ))}
-      {confirm && (
-        <Confirm
-          preview={confirm}
-          running={running !== null}
-          onRun={() => void run()}
-          onCancel={() => setConfirm(null)}
-        />
-      )}
-      {runError && (
-        <div className="detail-error" role="alert">
-          {runError}
-        </div>
-      )}
-      {result && (
-        <div className="detail-result" aria-label="Run result">
-          <RunLine run={result} />
-        </div>
-      )}
+        )}
 
-      <h3 className="detail-h">Hook runs</h3>
-      {runs.length === 0 && <div className="muted">no runs</div>}
-      {runs.map((r) => (
-        <RunLine key={r.id} run={r} />
-      ))}
-      {moreRuns && (
-        <button type="button" className="btn btn-ghost" onClick={() => void loadMoreRuns()}>
-          Load more
-        </button>
-      )}
-
-      <h3 className="detail-h">Raw JSON</h3>
-      <pre className="detail-pre">{JSON.stringify(event, null, 2)}</pre>
+        <h3 className="detail-h">Raw JSON</h3>
+        <pre className="detail-pre">{JSON.stringify(event, null, 2)}</pre>
+      </div>
     </div>
   );
 }

@@ -711,17 +711,7 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
           }}
         >
           {selected ? (
-            <>
-              <button
-                type="button"
-                className="btn btn-ghost btn-muted detail-close"
-                aria-label="Close detail"
-                onClick={() => setSelected(null)}
-              >
-                [x]
-              </button>
-              <EventDetail event={selected} />
-            </>
+            <EventDetail event={selected} onClose={() => setSelected(null)} />
           ) : (
             <div className="muted">select an event</div>
           )}

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
@@ -67,7 +67,7 @@ function setup(
     }
     return null;
   });
-  const view = render(<EventDetail event={event} />);
+  const view = render(<EventDetail event={event} onClose={() => {}} />);
   return Object.assign(calls, { runArgs, view });
 }
 
@@ -77,6 +77,17 @@ afterEach(() => {
 });
 
 describe("EventDetail", () => {
+  it("pins title, Open and close in the header and calls onClose", async () => {
+    const user = userEvent.setup();
+    setup();
+    const onClose = vi.fn();
+    cleanup();
+    render(<EventDetail event={event} onClose={onClose} />);
+    await user.click(screen.getByRole("button", { name: "Close detail" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Open" }).closest(".detail-header")).toBeTruthy();
+  });
+
   it("shows raw JSON as text and the dry run", async () => {
     setup();
     expect(await screen.findByText("type matches")).toBeTruthy();
@@ -116,7 +127,7 @@ describe("EventDetail", () => {
       if (cmd === "explain_hooks") return [];
       return null;
     });
-    render(<EventDetail event={event} />);
+    render(<EventDetail event={event} onClose={() => {}} />);
     expect(await screen.findByText(/h100/)).toBeTruthy();
     expect(queries[0]).toMatchObject({ eventId: "e1", limit: 20 });
     expect(screen.queryByText(/h80/)).toBeNull();
@@ -144,7 +155,7 @@ describe("EventDetail", () => {
     });
     const calls = setup({ previewGate });
     await user.click(await screen.findByRole("button", { name: "Run now notify" }));
-    calls.view.rerender(<EventDetail event={{ ...event, id: "e2" }} />);
+    calls.view.rerender(<EventDetail event={{ ...event, id: "e2" }} onClose={() => {}} />);
     release();
     await screen.findByText("type matches");
     await new Promise((r) => setTimeout(r, 20));

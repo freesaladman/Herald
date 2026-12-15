@@ -1,6 +1,6 @@
 # Herald
 
-A tray app that watches your Azure DevOps activity (pull requests, branches, pipeline runs, releases, approvals) and Sentry issues, and tells you when something needs you: a small toast, a sound, and an inbox pane of unviewed records. Every event is also available to command hooks, a local WebSocket stream and the `herald` CLI, so you can automate on it.
+A tray app that watches your Azure DevOps activity (pull requests, branches, pipeline runs, releases, approvals) and Sentry issues, and tells you when something needs you: a small toast, a sound, an inbox pane of unviewed records, and a main window to browse every stored event. Every event is also available to command hooks, a local WebSocket stream and the `herald` CLI, so you can automate on it.
 
 - Windows is the verified platform. macOS builds are published but not yet verified on a Mac; Linux is untested and not packaged.
 - The core (`herald-core`) is provider-neutral. Azure DevOps (`herald-provider-ado`) and Sentry (`herald-provider-sentry`) are built; a connection block in the config picks the provider.
@@ -68,9 +68,50 @@ Behaviour:
 
 - Start at login is off by default. Turn it on from the tray menu ("Start at login"); it honors Windows Startup Apps and Task Manager.
 - Single instance: launching Herald again just opens the pane.
-- Closing the pane does not quit the app; use the tray menu "Quit".
+- Closing the pane or the main window does not quit the app; use the tray menu "Quit".
 
-Tray menu: Open, Snooze (30 min, 1 hour, until tomorrow 08:00), Resume, Mute sound, Start at login, Open config folder, Reload config, Poll now, Quit. The tray icon shows a dot when there are unviewed alerts and a warning variant when a connection needs credentials.
+Tray menu: Open Herald (the main window), Open (the pane), Snooze (30 min, 1 hour, until tomorrow 08:00), Resume, Mute sound, Start at login, Open config folder, Reload config, Poll now, Quit. The tray icon shows a dot when there are unviewed alerts and a warning variant when a connection needs credentials.
+
+## The pane and the main window
+
+Herald has two surfaces.
+
+- **Pane** (tray "Open"): the inbox of unviewed records. Mark records viewed, see banners (no connections, a connection that needs credentials, a disabled source, a config error), the update footer, and a **browse** button. Banners and the **cfg** button deep-link into the main window's Connections tab.
+- **Main window** (tray "Open Herald", or the pane's **browse**): three tabs, Events, Hooks and Connections. Connections is where you add, edit, store credentials for and test connections.
+
+### Events tab
+
+Browse every stored event, including `pane` and `ignore` level ones.
+
+- Filters: a connection rail, a provider scope dropdown (repositories or projects), date presets (1d, 7d, 30d, all, or a custom range) and level and type chips.
+- Rows are grouped by subject (a PR, a branch, a pipeline run). Open a group to see its events. The list updates live as events arrive.
+- Browsing never marks anything viewed. **Open** does, and fires `record.activated` hooks like a pane click.
+
+The search box takes tokens; whatever is left is free text. Quote values with spaces.
+
+| Token | Meaning |
+| --- | --- |
+| `conn:<id>` | connection id |
+| `scope:<value>` | provider scope (repository, project) |
+| `type:<glob>` | event type; `*` is a wildcard; repeatable (any of) |
+| `level:<level>` | `alert`, `pane` or `ignore` |
+| `actor:<text>` | actor display name |
+| `after:YYYY-MM-DD` / `before:YYYY-MM-DD` | local dates; `before` includes that whole day |
+| `is:unviewed` | only unviewed events |
+| `<dotted.path>:value` | any event JSON path, e.g. `pr.id:42` or `data.isMe:true` |
+
+Example: `conn:work type:pr.* actor:"Alex Example" after:2026-12-01 is:unviewed build`.
+
+#### Event detail
+
+Selecting an event shows its raw JSON and the hook runs it triggered.
+
+- **Dry run** lists which hooks would match this event and the argv each would run, with placeholders resolved, or the safety-guard error if the hook would be refused for this event. It never executes anything.
+- **Run now** runs one hook against the event. The confirmation shows the exact argv first. It runs on a test copy of the event, ignores the hook's `on`, `match`, snooze, debounce and `enabled`, and is recorded in the run history.
+
+### Hooks tab
+
+Every hook with an enable toggle (writes `enabled = false` to the config), its run history, and an editor. The editor is a form or raw TOML. A save validates the whole config before anything is written, including the placeholder rules (a literal program, no placeholder in env entries that shells execute), and comments elsewhere in the file are kept. The rest of the [hook safety](#hook-safety) guard (shell and wrapper placement, the value allowlist) depends on the event, so it is enforced when the hook runs, not on save; use Dry run in the event detail to see whether it would refuse a hook for a given event.
 
 ## First run
 
@@ -83,11 +124,11 @@ Herald keeps everything under `HERALD_HOME` (default `~/.config/herald` on every
 | `logs/` | `herald.<UTC date>.log`, daily, last 7 kept |
 | `tmp/` | per-run hook event files; files older than a day are removed at app start |
 
-`herald config path` prints the config file path. A bad edit keeps the last good config running and shows the error in the pane.
+`herald config path` prints the config file path. A bad edit keeps the last good config running and shows the error in the pane and the main window's Hooks tab.
 
 ### 1. Add a connection
 
-Herald watches nothing until a `[[connections]]` block exists (the pane shows a "no connections" banner).
+Herald watches nothing until a `[[connections]]` block exists (the pane shows a "no connections" banner that opens the add-connection wizard in the main window).
 
 ```toml
 [[connections]]
@@ -173,10 +214,10 @@ A 403 on one source disables just that source (shown in the pane) until the conf
 
 The PAT is kept in the OS keychain (service `herald`, user = connection id). It is never in the config, the environment, hook payloads, logs or web storage.
 
-- Pane: Connections view, masked entry, then Test.
+- Main window: Connections tab, masked entry, then Test.
 - CLI: `herald auth set --connection work` (prompts without echo), `herald auth test`, `herald auth clear`. `--connection` may be omitted when exactly one connection exists. `auth set` also tells a running app to pick up the new secret.
 
-Sentry: create a user auth token (Sentry > User settings > Auth tokens) with the scopes `org:read`, `project:read` and `event:read`. Organization tokens are not supported; Herald says so when it sees one. Store it like a PAT (`herald auth set --connection errors`, or the Connections view). The sign-in test also checks that the organization exists at `base_url`, so a wrong slug or region fails there.
+Sentry: create a user auth token (Sentry > User settings > Auth tokens) with the scopes `org:read`, `project:read` and `event:read`. Organization tokens are not supported; Herald says so when it sees one. Store it like a PAT (`herald auth set --connection errors`, or the Connections tab). The sign-in test also checks that the organization exists at `base_url`, so a wrong slug or region fails there.
 
 Alternative for Azure DevOps: `auth = { method = "azcli" }` uses `az account get-access-token` from your Azure CLI login; no PAT is stored.
 
@@ -447,6 +488,7 @@ run = { windows = ["cmd", "/C", "echo %HERALD_PR_ID% >> C:\\temp\\prs.txt"], def
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `name` | required | unique hook name |
+| `enabled` | true | `false` skips the hook (a dry run lists it as disabled) without removing it |
 | `on` | required | event type globs, e.g. `["pr.created", "run.*"]` |
 | `action` | none | `"open-url"`; use either `action` or `run` |
 | `run` | none | `{ default, windows, macos, linux }` argv lists |
@@ -714,7 +756,7 @@ Layout:
 - `crates/provider-ado` (`herald-provider-ado`): Azure DevOps provider.
 - `crates/provider-sentry` (`herald-provider-sentry`): Sentry provider.
 - `crates/cli` (`herald-cli`, binary `herald`).
-- `app/`: React + TypeScript (Vite) frontend; `app/src-tauri` (`herald-app`): tray, toast and pane windows, alerts, sound.
+- `app/`: React + TypeScript (Vite) frontend (`app/src/main-window/` is the main window UI); `app/src-tauri` (`herald-app`): tray, toast, pane and main windows, alerts, sound.
 
 Commands:
 

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-preview-hook-matches"
+description = "Enables the preview_hook_matches command without any pre-configured scope."
+commands.allow = ["preview_hook_matches"]
+
+[[permission]]
+identifier = "deny-preview-hook-matches"
+description = "Denies the preview_hook_matches command without any pre-configured scope."
+commands.deny = ["preview_hook_matches"]

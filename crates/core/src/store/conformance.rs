@@ -39,6 +39,7 @@ pub async fn run(store: &dyn Store) {
     query_api(store).await;
     events_order_by_occurred_with_cursor_paging(store).await;
     hook_runs_query(store).await;
+    hook_last_runs_newest_per_hook(store).await;
 }
 
 async fn events_dedupe_and_read_back(store: &dyn Store) {
@@ -648,4 +649,28 @@ async fn hook_runs_query(store: &dyn Store) {
             .len(),
         1
     );
+}
+
+async fn hook_last_runs_newest_per_hook(store: &dyn Store) {
+    for (hook, event) in [("hl-b", "hl-e1"), ("hl-a", "hl-e1"), ("hl-b", "hl-e2")] {
+        store
+            .record_hook_run(HookRun {
+                hook: hook.into(),
+                event_id: event.into(),
+                started_utc: at(600),
+                finished_utc: Some(at(601)),
+                exit_code: Some(0),
+                error: None,
+                stderr_tail: None,
+            })
+            .await
+            .unwrap();
+    }
+    let last = store.hook_last_runs().await.unwrap();
+    let ours: Vec<_> = last
+        .iter()
+        .filter(|r| r.hook.starts_with("hl-"))
+        .map(|r| (r.hook.as_str(), r.event_id.as_str()))
+        .collect();
+    assert_eq!(ours, [("hl-a", "hl-e1"), ("hl-b", "hl-e2")]);
 }

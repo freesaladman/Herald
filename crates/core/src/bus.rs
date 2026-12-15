@@ -289,6 +289,9 @@ mod tests {
         ) -> BoxFuture<'a, Result<Vec<HookRunRecord>, StoreError>> {
             self.0.hook_runs(query)
         }
+        fn hook_last_runs<'a>(&'a self) -> BoxFuture<'a, Result<Vec<HookRunRecord>, StoreError>> {
+            self.0.hook_last_runs()
+        }
         fn store_id<'a>(&'a self) -> BoxFuture<'a, Result<String, StoreError>> {
             self.0.store_id()
         }

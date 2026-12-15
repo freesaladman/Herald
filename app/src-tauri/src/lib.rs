@@ -461,6 +461,10 @@ pub fn run() {
             hook_commands::explain_hooks,
             hook_commands::preview_run_now,
             hook_commands::run_hook_now,
+            hook_commands::list_hook_last_runs,
+            hook_commands::preview_hook_matches,
+            hook_commands::last_hook_match,
+            hook_commands::open_config_file,
         ])
         .setup(move |app| {
             // A tray app: no Dock icon or app menu on macOS.

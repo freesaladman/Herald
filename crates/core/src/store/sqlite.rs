@@ -899,33 +899,17 @@ impl SqliteStore {
         );
         let conn = self.lock()?;
         let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(w.params.iter()), |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, Option<String>>(4)?,
-                r.get::<_, Option<i32>>(5)?,
-                r.get::<_, Option<String>>(6)?,
-                r.get::<_, Option<String>>(7)?,
-            ))
-        })?;
-        let mut out = Vec::new();
-        for row in rows {
-            let (id, hook, event_id, started, finished, exit_code, error, stderr_tail) = row?;
-            out.push(HookRunRecord {
-                id,
-                hook,
-                event_id,
-                started_utc: parse_ts(&started)?,
-                finished_utc: finished.as_deref().map(parse_ts).transpose()?,
-                exit_code,
-                error,
-                stderr_tail,
-            });
-        }
-        Ok(out)
+        read_hook_runs(&mut stmt, rusqlite::params_from_iter(w.params.iter()))
+    }
+
+    fn hook_last_run_records(&self) -> Result<Vec<HookRunRecord>> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, hook, event_id, started_utc, finished_utc, exit_code, error, stderr_tail
+             FROM hook_runs WHERE id IN (SELECT MAX(id) FROM hook_runs GROUP BY hook)
+             ORDER BY hook",
+        )?;
+        read_hook_runs(&mut stmt, [])
     }
 
     fn get_ui_state(&self, key: &str) -> Result<Option<String>> {
@@ -1123,9 +1107,46 @@ impl Store for SqliteStore {
         self.blocking(move |s| s.hook_run_records(&query))
     }
 
+    fn hook_last_runs<'a>(&'a self) -> BoxFuture<'a, Result<Vec<HookRunRecord>>> {
+        self.blocking(|s| s.hook_last_run_records())
+    }
+
     fn store_id<'a>(&'a self) -> BoxFuture<'a, Result<String>> {
         self.blocking(|s| s.store_id())
     }
+}
+
+fn read_hook_runs(
+    stmt: &mut rusqlite::Statement<'_>,
+    params: impl rusqlite::Params,
+) -> Result<Vec<HookRunRecord>> {
+    let rows = stmt.query_map(params, |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, Option<String>>(4)?,
+            r.get::<_, Option<i32>>(5)?,
+            r.get::<_, Option<String>>(6)?,
+            r.get::<_, Option<String>>(7)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, hook, event_id, started, finished, exit_code, error, stderr_tail) = row?;
+        out.push(HookRunRecord {
+            id,
+            hook,
+            event_id,
+            started_utc: parse_ts(&started)?,
+            finished_utc: finished.as_deref().map(parse_ts).transpose()?,
+            exit_code,
+            error,
+            stderr_tail,
+        });
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

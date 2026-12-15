@@ -38,6 +38,10 @@ const COMMANDS: &[&str] = &[
     "explain_hooks",
     "preview_run_now",
     "run_hook_now",
+    "list_hook_last_runs",
+    "preview_hook_matches",
+    "last_hook_match",
+    "open_config_file",
 ];
 
 fn main() {

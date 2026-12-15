@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{Config, HookAction, HookConfig};
 use crate::event::Event;
-use crate::hooks::matcher::{match_table, type_matches};
+use crate::hooks::gate::{GateReason, HookGate};
 use crate::hooks::runner::{build_spec, check_open_url};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,16 +28,10 @@ pub fn explain(config: &Config, event: &Event) -> Vec<HookExplain> {
         .map(|hook| {
             let reason = if !hook.enabled {
                 Some("disabled")
-            } else if !type_matches(&hook.on, &event.event_type) {
-                Some("type not in on")
-            } else if !json.as_ref().is_some_and(|j| match_table(&hook.r#match, j)) {
-                Some("match failed")
-            } else if event.catch_up && !hook.catch_up {
-                Some("catch-up events excluded")
-            } else if event.test && !hook.include_test {
-                Some("test events excluded")
             } else {
-                None
+                HookGate::new(hook)
+                    .reason(event, json.as_ref())
+                    .map(GateReason::text)
             };
             match reason {
                 Some(r) => HookExplain {
@@ -170,6 +164,16 @@ mod tests {
                 ("no-test".into(), true, false, r("test events excluded")),
             ]
         );
+    }
+
+    #[test]
+    fn open_url_hook_without_a_url_still_explains_as_matched() {
+        let mut open = hook("open", "pr.*");
+        open.action = Some(HookAction::OpenUrl);
+        open.run = None;
+        let out = explain(&config(vec![open]), &event("pr.created"));
+        assert!(out[0].matched && out[0].reason.is_none());
+        assert_eq!(out[0].error.as_deref(), Some("event has no url"));
     }
 
     #[test]

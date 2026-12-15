@@ -118,7 +118,15 @@ impl CompiledHookFilter {
     }
 
     pub fn matches(&self, event_type: &str, v: &Value) -> bool {
-        self.on.iter().any(|g| g.is_match(event_type)) && self.table.matches(v)
+        self.type_matches(event_type) && self.table.matches(v)
+    }
+
+    pub(crate) fn type_matches(&self, event_type: &str) -> bool {
+        self.on.iter().any(|g| g.is_match(event_type))
+    }
+
+    pub(crate) fn table_matches(&self, v: &Value) -> bool {
+        self.table.matches(v)
     }
 }
 

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-last-hook-match"
+description = "Enables the last_hook_match command without any pre-configured scope."
+commands.allow = ["last_hook_match"]
+
+[[permission]]
+identifier = "deny-last-hook-match"
+description = "Denies the last_hook_match command without any pre-configured scope."
+commands.deny = ["last_hook_match"]

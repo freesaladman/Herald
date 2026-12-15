@@ -222,6 +222,8 @@ pub trait Store: Send + Sync + 'static {
         &'a self,
         query: &'a HookRunQuery,
     ) -> BoxFuture<'a, Result<Vec<HookRunRecord>>>;
+    /// The newest run (highest id) of each hook, ordered by hook name.
+    fn hook_last_runs<'a>(&'a self) -> BoxFuture<'a, Result<Vec<HookRunRecord>>>;
     /// Identifies this store instance; stable across opens, so a client can detect a replaced store.
     fn store_id<'a>(&'a self) -> BoxFuture<'a, Result<String>>;
 }

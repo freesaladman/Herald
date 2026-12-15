@@ -1039,3 +1039,24 @@ body[data-route="main"] #root {
 .main-window .editor-error {
   white-space: pre-wrap;
 }
+
+/* Settings view: left nav + main column */
+.settings-view {
+  display: flex;
+  flex: 1;
+  gap: 16px;
+  min-height: 0;
+}
+
+.settings-nav {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+}
+
+.settings-main {
+  flex: 1;
+  max-width: 1080px;
+}

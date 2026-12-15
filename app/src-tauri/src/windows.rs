@@ -75,7 +75,7 @@ fn parse_size(s: &str) -> Option<(f64, f64)> {
 pub enum MainSection {
     Events,
     Hooks,
-    Connections,
+    Settings,
 }
 
 impl MainSection {
@@ -83,13 +83,13 @@ impl MainSection {
         match self {
             Self::Events => "events",
             Self::Hooks => "hooks",
-            Self::Connections => "connections",
+            Self::Settings => "settings",
         }
     }
 }
 
-/// Where the main window should land: a section, optionally one connection, optionally the
-/// add-connection wizard (connections only).
+/// Where the main window should land: a section, optionally one connection (settings opens its edit view), optionally the
+/// add-connection wizard (settings only).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MainNav {
@@ -600,17 +600,17 @@ mod tests {
     fn main_url_encodes_the_nav_into_the_hash_query() {
         assert_eq!(main_url(None), "index.html#/main");
         let nav = |c: Option<&str>, wizard| MainNav {
-            section: MainSection::Connections,
+            section: MainSection::Settings,
             connection: c.map(str::to_owned),
             wizard,
         };
         assert_eq!(
             main_url(Some(&nav(None, false))),
-            "index.html#/main?section=connections"
+            "index.html#/main?section=settings"
         );
         assert_eq!(
             main_url(Some(&nav(Some("a b&c=d#e/é"), true))),
-            "index.html#/main?section=connections&connection=a%20b%26c%3Dd%23e%2F%C3%A9&wizard=1"
+            "index.html#/main?section=settings&connection=a%20b%26c%3Dd%23e%2F%C3%A9&wizard=1"
         );
     }
 

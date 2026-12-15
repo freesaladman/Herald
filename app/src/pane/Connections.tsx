@@ -8,7 +8,6 @@ import {
   type AuthState,
   type ConnectionStatus,
 } from "../api";
-import { ThemeSetting } from "./ThemeSetting";
 import { ConnectionWizard, errorMessage, useEscape } from "./ConnectionWizard";
 import { SubHeader } from "./SubHeader";
 
@@ -376,7 +375,6 @@ export function Connections({
             <strong>configuration</strong>
           </SubHeader>
         )}
-        <ThemeSetting />
         <div className="row">
           <span className="section-label">
             connections <span className="faint">[{shown.length}]</span>

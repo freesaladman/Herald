@@ -9,9 +9,9 @@ import {
 } from "../api";
 import { EventsView } from "./EventsView";
 import { HooksView } from "./HooksView";
-import { Connections } from "../pane/Connections";
+import { SettingsView } from "./SettingsView";
 
-const SECTIONS: readonly MainSection[] = ["events", "hooks", "connections"];
+const SECTIONS: readonly MainSection[] = ["events", "hooks", "settings"];
 
 function isSection(v: string | null): v is MainSection {
   return SECTIONS.includes(v as MainSection);
@@ -99,10 +99,10 @@ export function MainWindow() {
           <HooksView configErrors={ui?.configErrors} />
         </div>
       )}
-      {nav.section === "connections" && (
-        <div key={key} role="tabpanel" id="panel-connections" aria-labelledby="tab-connections" className="main-panel">
+      {nav.section === "settings" && (
+        <div key={key} role="tabpanel" id="panel-settings" aria-labelledby="tab-settings" className="main-panel">
           {ui ? (
-            <Connections
+            <SettingsView
               connections={ui.connections}
               secretsNative={ui.secretsNative}
               startWizard={nav.wizard === true}

@@ -50,8 +50,8 @@ describe("parseMainHash", () => {
     expect(parseMainHash("#/main").section).toBe("events");
     expect(parseMainHash("#/main?section=bogus").section).toBe("events");
     expect(
-      parseMainHash("#/main?section=connections&connection=a%20b&wizard=1"),
-    ).toEqual({ section: "connections", connection: "a b", wizard: true });
+      parseMainHash("#/main?section=settings&connection=a%20b&wizard=1"),
+    ).toEqual({ section: "settings", connection: "a b", wizard: true });
   });
 });
 
@@ -66,26 +66,26 @@ describe("MainWindow", () => {
 
   it("switches tabs and hosts Connections", async () => {
     setup("#/main");
-    await userEvent.click(screen.getByRole("tab", { name: "connections" }));
+    await userEvent.click(screen.getByRole("tab", { name: "settings" }));
     expect(await screen.findByLabelText("Add connection")).toBeTruthy();
     expect(screen.queryByText("configuration")).toBeNull();
   });
 
-  it("main-navigate opens the add wizard on an already-open connections tab", async () => {
-    setup("#/main?section=connections");
+  it("main-navigate opens the add wizard on an already-open settings tab", async () => {
+    setup("#/main?section=settings");
     await screen.findByLabelText("Add connection");
     await new Promise((r) => setTimeout(r, 20));
-    await emit(EVENT_MAIN_NAVIGATE, { section: "connections", wizard: true });
+    await emit(EVENT_MAIN_NAVIGATE, { section: "settings", wizard: true });
     expect(await screen.findByText("new", { selector: "strong" })).toBeTruthy();
     expect(screen.queryByLabelText("Add connection")).toBeNull();
   });
 
-  it("main-navigate opens the edit view on an already-open connections tab", async () => {
-    setup("#/main?section=connections");
+  it("main-navigate opens the edit view on an already-open settings tab", async () => {
+    setup("#/main?section=settings");
     await screen.findByLabelText("Add connection");
     await new Promise((r) => setTimeout(r, 20));
     await emit(EVENT_MAIN_NAVIGATE, {
-      section: "connections",
+      section: "settings",
       connection: "conn-a",
     });
     await waitFor(() => expect(screen.queryByLabelText("Add connection")).toBeNull());

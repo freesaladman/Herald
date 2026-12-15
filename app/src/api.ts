@@ -212,7 +212,7 @@ export interface ConnectionDraft {
   settings: Record<string, string | string[]>;
 }
 
-export type MainSection = "events" | "hooks" | "connections";
+export type MainSection = "events" | "hooks" | "settings";
 
 export interface MainNav {
   section: MainSection;

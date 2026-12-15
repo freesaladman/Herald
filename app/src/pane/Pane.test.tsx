@@ -258,8 +258,8 @@ describe("Pane", () => {
     await user.click(screen.getByRole("button", { name: "Open Herald" }));
     await waitFor(() => expect(navs()).toHaveLength(3));
     expect(navs()).toEqual([
-      { nav: { section: "connections", connection: "a" } },
-      { nav: { section: "connections", connection: "b" } },
+      { nav: { section: "settings", connection: "a" } },
+      { nav: { section: "settings", connection: "b" } },
       { nav: null },
     ]);
     unmount();
@@ -270,7 +270,7 @@ describe("Pane", () => {
     await waitFor(() =>
       expect(calls2).toContainEqual({
         cmd: "open_main_window",
-        args: { nav: { section: "connections", wizard: true } },
+        args: { nav: { section: "settings", wizard: true } },
       }),
     );
   });

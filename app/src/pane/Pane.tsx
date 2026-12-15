@@ -95,7 +95,7 @@ function Banners({
           <span>
             <Glyph>!</Glyph>No connections yet.
           </span>
-          <button type="button" className="btn" onClick={() => onNav({ section: "connections", wizard: true })}>
+          <button type="button" className="btn" onClick={() => onNav({ section: "settings", wizard: true })}>
             Add connection
           </button>
         </div>
@@ -107,7 +107,7 @@ function Banners({
               type="button"
               className="banner"
               style={linkBanner}
-              onClick={() => onNav({ section: "connections", connection: c.id })}
+              onClick={() => onNav({ section: "settings", connection: c.id })}
             >
               <Glyph>›</Glyph>
               {c.authMethod === "azcli"
@@ -120,7 +120,7 @@ function Banners({
               type="button"
               className="banner sev-text-critical"
               style={linkBanner}
-              onClick={() => onNav({ section: "connections", connection: c.id })}
+              onClick={() => onNav({ section: "settings", connection: c.id })}
             >
               <Glyph>!</Glyph>
               {c.authMethod === "azcli"

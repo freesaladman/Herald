@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { OpenWindowIcon } from "../OpenWindowIcon";
 import {
   activateRecord,
   ApiError,
@@ -244,17 +245,21 @@ function EventDetailBody({
   return (
     <div className="event-detail">
       <div className="detail-header">
-        <span className="detail-title" title={event.title}>
-          {event.title}
-        </span>
-        <button
-          type="button"
-          className="btn"
-          title="Opens the record, marks it viewed and fires record.activated hooks"
-          onClick={open}
-        >
-          Open
-        </button>
+        {event.url ? (
+          <button
+            type="button"
+            className="link detail-title detail-title-link"
+            title="Opens the record, marks it viewed and fires record.activated hooks"
+            onClick={open}
+          >
+            <span className="detail-title-text">{event.title}</span>
+            <OpenWindowIcon />
+          </button>
+        ) : (
+          <span className="detail-title" title={event.title}>
+            {event.title}
+          </span>
+        )}
         <button
           type="button"
           className="btn btn-ghost btn-muted"

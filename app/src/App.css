@@ -863,6 +863,21 @@ body[data-route="main"] #root {
   color: var(--strong);
 }
 
+.main-window .detail-title-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  color: var(--accent);
+}
+
+.main-window .detail-title-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .main-window .detail-body {
   flex: 1;
   min-height: 0;

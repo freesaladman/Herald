@@ -77,7 +77,7 @@ afterEach(() => {
 });
 
 describe("EventDetail", () => {
-  it("pins title, Open and close in the header and calls onClose", async () => {
+  it("calls onClose from the header close button", async () => {
     const user = userEvent.setup();
     setup();
     const onClose = vi.fn();
@@ -85,7 +85,23 @@ describe("EventDetail", () => {
     render(<EventDetail event={event} onClose={onClose} />);
     await user.click(screen.getByRole("button", { name: "Close detail" }));
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("button", { name: "Open" }).closest(".detail-header")).toBeTruthy();
+  });
+
+  it("makes the title a link that activates the record when the event has a url", async () => {
+    const user = userEvent.setup();
+    const calls = setup();
+    cleanup();
+    render(<EventDetail event={{ ...event, url: "https://example.com/1" }} onClose={() => {}} />);
+    const link = screen.getByRole("button", { name: "Add widget" });
+    expect(link.closest(".detail-header")).toBeTruthy();
+    await user.click(link);
+    await waitFor(() => expect(calls).toContain("activate_record"));
+  });
+
+  it("renders a plain title without a link when there is no url", () => {
+    setup();
+    expect(document.querySelector(".detail-header .detail-title")?.tagName).toBe("SPAN");
+    expect(screen.queryByRole("button", { name: "Add widget" })).toBeNull();
   });
 
   it("shows raw JSON as text and the dry run", async () => {

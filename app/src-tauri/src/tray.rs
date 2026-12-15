@@ -234,6 +234,15 @@ fn open_config_folder(app: &AppHandle) {
 fn on_menu_event(app: &AppHandle, event: MenuEvent) {
     match event.id().as_ref() {
         "open" => windows::show_pane(app),
+        // Window creation must stay off the menu-event thread (WebView2 deadlock on Windows).
+        "open_main" => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = windows::show_main(&app, None) {
+                    tracing::warn!(error = %e, "opening main window failed");
+                }
+            });
+        }
         "snooze_30" => snooze(app, SnoozeChoice::Minutes(30)),
         "snooze_60" => snooze(app, SnoozeChoice::Minutes(60)),
         "snooze_tomorrow" => snooze(app, SnoozeChoice::UntilTomorrow),
@@ -286,6 +295,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let item = |id: &str, text: &str, enabled: bool| {
         MenuItem::with_id(app, id, text, enabled, None::<&str>)
     };
+    let open_main = item("open_main", "Open Herald", true)?;
     let open = item("open", "Open", true)?;
     let resume = item("resume", "Resume", false)?;
     let snooze_menu = Submenu::with_items(
@@ -311,6 +321,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::with_items(
         app,
         &[
+            &open_main,
             &open,
             &snooze_menu,
             &mute,

@@ -151,7 +151,7 @@ fn provider_message_for(e: &ProviderError, auth_method: Option<&str>) -> String 
     }
 }
 
-fn engine(handle: &EngineHandle) -> Result<Arc<Engine>, String> {
+pub(crate) fn engine(handle: &EngineHandle) -> Result<Arc<Engine>, String> {
     handle.get().ok_or_else(|| STARTING.to_string())
 }
 
@@ -454,7 +454,7 @@ pub async fn test_connection(
     .map_err(|e| provider_message_for(&e, auth_method.as_deref()))
 }
 
-fn format_config_errors(errors: &[ConfigError]) -> String {
+pub(crate) fn format_config_errors(errors: &[ConfigError]) -> String {
     errors
         .iter()
         .map(|e| format!("{}: {}", e.path, e.message))
@@ -599,7 +599,7 @@ fn remove_connection_with(
     })
 }
 
-fn config_path(engine: &Engine) -> PathBuf {
+pub(crate) fn config_path(engine: &Engine) -> PathBuf {
     engine.paths().home.join(CONFIG_FILE)
 }
 

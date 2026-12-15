@@ -23,7 +23,9 @@ use tracing_subscriber::util::SubscriberInitExt;
 use ui_state::UiStateCache;
 
 mod alerts;
+mod browse;
 mod commands;
+mod hook_commands;
 mod sound;
 mod theme;
 mod tray;
@@ -381,6 +383,9 @@ pub(crate) fn prepare_exit(app: &AppHandle) {
     if let Some(r) = app.try_state::<commands::UnviewedRefresher>() {
         r.abort();
     }
+    if let Some(r) = app.try_state::<browse::EventsAppendedEmitter>() {
+        r.abort();
+    }
     shutdown_engine(app);
     if let Some(guard) = app.try_state::<LogGuard>() {
         guard
@@ -441,6 +446,21 @@ pub fn run() {
             commands::get_update_state,
             commands::check_for_updates,
             commands::install_update,
+            browse::open_main_window,
+            browse::query_subjects,
+            browse::query_events,
+            browse::distinct_values,
+            browse::get_event,
+            hook_commands::list_hooks,
+            hook_commands::get_hook_toml,
+            hook_commands::save_hook,
+            hook_commands::save_hook_toml,
+            hook_commands::remove_hook,
+            hook_commands::set_hook_enabled,
+            hook_commands::list_hook_runs,
+            hook_commands::explain_hooks,
+            hook_commands::preview_run_now,
+            hook_commands::run_hook_now,
         ])
         .setup(move |app| {
             // A tray app: no Dock icon or app menu on macOS.
@@ -452,6 +472,7 @@ pub fn run() {
             tray::setup(app.handle())?;
             // After the tray listens, so the initial count reaches it.
             app.manage(commands::UnviewedRefresher::spawn(app.handle()));
+            app.manage(browse::EventsAppendedEmitter::spawn(app.handle()));
             app.manage(sound::SoundPlayer::new());
             app.manage(alerts::Alerts::spawn(app.handle()));
             #[cfg(desktop)]

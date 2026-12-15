@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-run-hook-now"
+description = "Enables the run_hook_now command without any pre-configured scope."
+commands.allow = ["run_hook_now"]
+
+[[permission]]
+identifier = "deny-run-hook-now"
+description = "Denies the run_hook_now command without any pre-configured scope."
+commands.deny = ["run_hook_now"]

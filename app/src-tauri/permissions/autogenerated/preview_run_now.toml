@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-preview-run-now"
+description = "Enables the preview_run_now command without any pre-configured scope."
+commands.allow = ["preview_run_now"]
+
+[[permission]]
+identifier = "deny-preview-run-now"
+description = "Denies the preview_run_now command without any pre-configured scope."
+commands.deny = ["preview_run_now"]

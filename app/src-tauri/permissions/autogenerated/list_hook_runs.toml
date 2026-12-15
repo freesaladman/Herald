@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-hook-runs"
+description = "Enables the list_hook_runs command without any pre-configured scope."
+commands.allow = ["list_hook_runs"]
+
+[[permission]]
+identifier = "deny-list-hook-runs"
+description = "Denies the list_hook_runs command without any pre-configured scope."
+commands.deny = ["list_hook_runs"]

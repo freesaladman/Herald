@@ -23,6 +23,21 @@ const COMMANDS: &[&str] = &[
     "get_update_state",
     "check_for_updates",
     "install_update",
+    "open_main_window",
+    "query_subjects",
+    "query_events",
+    "distinct_values",
+    "get_event",
+    "list_hooks",
+    "get_hook_toml",
+    "save_hook",
+    "save_hook_toml",
+    "remove_hook",
+    "set_hook_enabled",
+    "list_hook_runs",
+    "explain_hooks",
+    "preview_run_now",
+    "run_hook_now",
 ];
 
 fn main() {

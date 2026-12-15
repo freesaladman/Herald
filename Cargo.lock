@@ -2218,6 +2218,7 @@ dependencies = [
  "herald-provider-statuspage",
  "image",
  "notify",
+ "percent-encoding",
  "rodio",
  "serde",
  "serde_json",

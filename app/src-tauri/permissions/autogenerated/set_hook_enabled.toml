@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-hook-enabled"
+description = "Enables the set_hook_enabled command without any pre-configured scope."
+commands.allow = ["set_hook_enabled"]
+
+[[permission]]
+identifier = "deny-set-hook-enabled"
+description = "Denies the set_hook_enabled command without any pre-configured scope."
+commands.deny = ["set_hook_enabled"]

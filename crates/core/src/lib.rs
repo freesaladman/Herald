@@ -6,6 +6,7 @@ pub mod config;
 pub mod config_edit;
 pub mod engine;
 pub mod event;
+pub mod hook_edit;
 pub mod hooks;
 pub mod local_repos;
 pub mod process;

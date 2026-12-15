@@ -75,6 +75,7 @@ port = 0  # 0 = pick a free port; the port and token are written to stream.json
 
 # Hooks run on events. Fields:
 #   name           unique name
+#   enabled        false skips the hook without removing it (default true)
 #   on             event type globs, e.g. ["pr.created", "run.*"]
 #   action         builtin action: "open-url" (opens the event url; http/https only)
 #   run            command as an argv list (no shell); use either action or run

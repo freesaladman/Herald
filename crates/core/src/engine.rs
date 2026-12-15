@@ -3,18 +3,18 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::bus::Bus;
 use crate::classify::Classifier;
 use crate::config::{Config, ConnectionConfig, Paths};
-use crate::hooks::HookRunner;
+use crate::hooks::{HookRunner, RunNowError};
 use crate::local_repos::LocalIndex;
 use crate::provider::{Connection, Identity, ProviderError, ProviderRegistry, ScopeOption};
 use crate::scheduler::{ConnectionStatus, Scheduler};
 use crate::secrets::{SecretError, SecretStore};
-use crate::store::Store;
+use crate::store::{HookRun, Store};
 use crate::stream::StreamServer;
 use crate::timers::TimerRunner;
 
@@ -413,6 +413,28 @@ impl Engine {
                 value: secret,
             }),
         )
+    }
+
+    /// Forces one hook on a test copy of a stored event, whether or not the hook is enabled.
+    /// The receiver yields the recorded run; a dropped sender means the runner stopped.
+    pub async fn run_hook_now(
+        &self,
+        hook_name: &str,
+        event_id: &str,
+    ) -> Result<oneshot::Receiver<Result<HookRun, RunNowError>>, RunNowError> {
+        let hook = self
+            .config()
+            .hooks
+            .iter()
+            .find(|h| h.name == hook_name)
+            .cloned()
+            .ok_or(RunNowError::UnknownHook)?;
+        let event = self
+            .store
+            .get_event(event_id)
+            .await?
+            .ok_or(RunNowError::UnknownEvent)?;
+        Ok(self.hooks.run_now(hook, event))
     }
 
     pub fn poll_now(&self) {
@@ -1174,6 +1196,26 @@ mod tests {
             Err(ProviderError::Config(_))
         ));
         h.engine.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn run_hook_now_rejects_unknown_hook_and_unknown_event() {
+        let mut config = Config::default();
+        config.hooks.push(crate::config::HookConfig {
+            name: "known".into(),
+            enabled: false,
+            ..Default::default()
+        });
+        let engine = engine_with(&[], config).await;
+        assert!(matches!(
+            engine.run_hook_now("nope", "e1").await,
+            Err(RunNowError::UnknownHook)
+        ));
+        assert!(matches!(
+            engine.run_hook_now("known", "e1").await,
+            Err(RunNowError::UnknownEvent)
+        ));
+        engine.shutdown().await;
     }
 
     #[tokio::test(start_paused = true)]

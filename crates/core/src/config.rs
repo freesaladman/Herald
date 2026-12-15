@@ -389,6 +389,7 @@ pub type MatchTable = BTreeMap<String, MatchValue>;
 #[serde(default)]
 pub struct HookConfig {
     pub name: String,
+    pub enabled: bool,
     pub on: Vec<String>,
     pub action: Option<HookAction>,
     pub run: Option<RunSpec>,
@@ -407,6 +408,7 @@ impl Default for HookConfig {
     fn default() -> Self {
         Self {
             name: String::new(),
+            enabled: true,
             on: Vec::new(),
             action: None,
             run: None,
@@ -1057,9 +1059,18 @@ level = \"alert\"
         )
         .unwrap();
         let h = &cfg.hooks[0];
-        assert!(h.include_test && !h.catch_up && !h.detached);
+        assert!(h.enabled && h.include_test && !h.catch_up && !h.detached);
         assert_eq!((h.timeout_secs, h.debounce_secs), (60, 0));
         assert_eq!(cfg.sound.volume, 0.8);
+    }
+
+    #[test]
+    fn hook_enabled_false_parses() {
+        let cfg = Config::from_toml_str(
+            "[[hooks]]\nname = \"x\"\nenabled = false\non = [\"pr.*\"]\nrun = { default = [\"echo\"] }\n",
+        )
+        .unwrap();
+        assert!(!cfg.hooks[0].enabled);
     }
 
     #[test]

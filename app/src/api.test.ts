@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
 import * as api from "./api";
 
 interface Call {
@@ -90,5 +91,21 @@ describe("command wrappers", () => {
     const err = await api.hidePane().catch((e: unknown) => e);
     expect(err).toBeInstanceOf(api.ApiError);
     expect((err as api.ApiError).message).toBe("boom");
+  });
+});
+
+describe("listeners", () => {
+  it("onEventsAppended and onMainNavigate pass the payload through", async () => {
+    mockIPC(() => null, { shouldMockEvents: true });
+    const seqs: number[] = [];
+    const navs: api.MainNav[] = [];
+    const un1 = await api.onEventsAppended((n) => seqs.push(n));
+    const un2 = await api.onMainNavigate((n) => navs.push(n));
+    await emit(api.EVENT_EVENTS_APPENDED, 42);
+    await emit(api.EVENT_MAIN_NAVIGATE, { section: "hooks" });
+    expect(seqs).toEqual([42]);
+    expect(navs).toEqual([{ section: "hooks" }]);
+    un1();
+    un2();
   });
 });

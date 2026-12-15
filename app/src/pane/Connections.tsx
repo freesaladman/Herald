@@ -294,6 +294,7 @@ interface Props {
   secretsNative: boolean;
   onBack?: () => void;
   startWizard?: boolean;
+  initialEditId?: string;
 }
 
 export function Connections({
@@ -301,9 +302,14 @@ export function Connections({
   secretsNative,
   onBack,
   startWizard = false,
+  initialEditId,
 }: Props) {
   const [wizard, setWizard] = useState<{ editId: string | null } | null>(
-    startWizard ? { editId: null } : null,
+    startWizard
+      ? { editId: null }
+      : initialEditId
+        ? { editId: initialEditId }
+        : null,
   );
   const [removing, setRemoving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

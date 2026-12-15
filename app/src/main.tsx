@@ -5,15 +5,19 @@ import "@fontsource/jetbrains-mono/600.css";
 import "@fontsource/jetbrains-mono/700.css";
 import "./App.css";
 import { Pane } from "./pane/Pane";
+import { MainWindow } from "./main-window/MainWindow";
 import { Toast } from "./toast/Toast";
 import { initTheme } from "./theme";
 
 initTheme();
 
-type Route = "toast" | "pane";
+type Route = "toast" | "main" | "pane";
 
 function currentRoute(): Route {
-  return location.hash === "#/toast" ? "toast" : "pane";
+  const hash = location.hash;
+  if (hash === "#/toast") return "toast";
+  if (/^#\/main(\?|$)/.test(hash)) return "main";
+  return "pane";
 }
 
 function Router() {
@@ -29,7 +33,8 @@ function Router() {
     document.body.dataset.route = route;
   }, [route]);
 
-  return route === "toast" ? <Toast /> : <Pane />;
+  if (route === "toast") return <Toast />;
+  return route === "main" ? <MainWindow /> : <Pane />;
 }
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(

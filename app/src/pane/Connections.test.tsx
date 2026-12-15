@@ -157,3 +157,18 @@ describe("Connections", () => {
     });
   });
 });
+
+describe("Connections initialEditId", () => {
+  it("opens that connection's edit view on mount", async () => {
+    mockIPC(() => null);
+    render(
+      <Connections
+        connections={[conn()]}
+        secretsNative
+        initialEditId="conn-a"
+      />,
+    );
+    expect(await screen.findByLabelText("Back to connections")).toBeTruthy();
+    expect(screen.queryByLabelText("Add connection")).toBeNull();
+  });
+});

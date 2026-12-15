@@ -600,3 +600,375 @@ input[type="checkbox"] {
 .footer:hover {
   background: transparent;
 }
+
+/* Main window */
+body[data-route="main"] #root {
+  display: flex;
+  flex-direction: column;
+}
+
+.main-window {
+  height: 100%;
+}
+
+.main-window > .row[role="tablist"] {
+  flex: none;
+}
+
+.main-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* Events view */
+.main-window .events-view {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.main-window .events-rail {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 180px;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+}
+
+.main-window .rail-item {
+  padding: 6px 12px;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-left: 2px solid transparent;
+  cursor: pointer;
+}
+
+.main-window .rail-item:hover {
+  background: var(--hover);
+}
+
+.main-window .rail-active {
+  color: var(--accent);
+  border-left-color: var(--accent);
+}
+
+.main-window .events-main {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.main-window .events-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.main-window .events-bar select,
+.main-window .events-bar input {
+  height: 26px;
+  color: var(--text);
+  font: inherit;
+  background: var(--elev);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+
+.main-window .events-search {
+  flex: 1;
+  min-width: 180px;
+  padding: 0 8px;
+}
+
+.main-window .date-field {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+}
+
+.main-window .chip-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.main-window .chip {
+  height: 22px;
+  padding: 0 8px;
+  color: var(--muted);
+  font: inherit;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.main-window .chip:hover {
+  background: var(--hover);
+}
+
+.main-window .chip[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.main-window .new-pill {
+  position: absolute;
+  top: 56px;
+  left: 50%;
+  z-index: 2;
+  padding: 2px 12px;
+  color: var(--on-accent);
+  font: inherit;
+  font-weight: 700;
+  background: var(--accent);
+  border: 0;
+  border-radius: 12px;
+  transform: translateX(-50%);
+  cursor: pointer;
+}
+
+.main-window .events-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.main-window .events-grid {
+  display: grid;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  padding: 4px 12px;
+}
+
+.main-window .events-grid > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.main-window .events-head {
+  position: sticky;
+  top: 0;
+  color: var(--muted);
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.main-window .events-group-row,
+.main-window .events-child {
+  min-height: 30px;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.main-window .events-group-row:hover,
+.main-window .events-child:hover {
+  background: var(--hover);
+}
+
+.main-window .events-children {
+  padding-left: 16px;
+  background: var(--stripe);
+}
+
+.main-window .events-selected {
+  color: var(--accent);
+  background: var(--hover);
+}
+
+.main-window .events-error {
+  padding: 8px 12px;
+  color: var(--sev-critical-text);
+}
+
+.main-window .events-list > .muted,
+.main-window .events-children > .muted {
+  padding: 8px 12px;
+}
+
+.main-window .events-detail {
+  flex: none;
+  max-height: 40%;
+  min-height: 64px;
+  padding: 8px 12px;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+}
+
+.main-window .event-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.main-window .detail-fields {
+  margin: 0;
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 12px;
+}
+
+.main-window .detail-fields > div {
+  display: contents;
+}
+
+.main-window .detail-fields dt {
+  color: var(--faint);
+}
+
+.main-window .detail-fields dd {
+  margin: 0;
+  color: var(--strong);
+  overflow-wrap: anywhere;
+}
+
+.main-window .detail-h {
+  margin: 8px 0 0;
+  font-size: inherit;
+  color: var(--muted);
+}
+
+.main-window .detail-pre {
+  margin: 2px 0;
+  padding: 6px 8px;
+  background: var(--elev);
+  border: 1px solid var(--border);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.main-window .detail-hook,
+.main-window .detail-run,
+.main-window .detail-result {
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.main-window .detail-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.main-window .detail-error {
+  color: var(--sev-critical-text);
+}
+
+.main-window .detail-confirm {
+  padding: 8px;
+  background: var(--elev);
+  border: 1px solid var(--accent);
+}
+
+.main-window .hooks-view {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: auto;
+}
+
+.main-window .hooks-banner {
+  padding: 6px 8px;
+  border: 1px solid var(--sev-critical-text);
+}
+
+.main-window .hook-item {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.main-window .hook-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.main-window .hook-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.main-window .hook-history {
+  margin-top: 4px;
+  padding-left: 8px;
+}
+
+.main-window .hook-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--accent);
+}
+
+.main-window .editor-form {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.main-window .editor-label {
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+.main-window .editor-row {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 2px;
+}
+
+.main-window .editor-row input {
+  flex: 1;
+}
+
+.main-window .editor-match {
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+}
+
+.main-window .editor-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.main-window .editor-advanced {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.main-window .editor-toml {
+  font-family: inherit;
+  background: var(--elev);
+  color: var(--strong);
+  border: 1px solid var(--border);
+  padding: 6px 8px;
+  resize: vertical;
+}
+
+.main-window .editor-error {
+  white-space: pre-wrap;
+}

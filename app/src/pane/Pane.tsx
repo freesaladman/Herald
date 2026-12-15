@@ -6,20 +6,31 @@ import {
   listUnviewed,
   markAllViewed,
   onUiState,
+  openMainWindow,
   onUnviewedChanged,
   setPinned,
   unviewedCount,
   type Event,
+  type MainNav,
   type UiState,
 } from "../api";
-import { Connections } from "./Connections";
 import { EyeIdle } from "./EyeIdle";
 import { RecordRow } from "./RecordRow";
 import { VersionFooter } from "./VersionFooter";
 
-type View = "records" | "connections";
-
 const glyph: CSSProperties = { marginRight: 6 };
+
+const linkBanner: CSSProperties = {
+  display: "block",
+  width: "100%",
+  color: "inherit",
+  font: "inherit",
+  fontSize: "11.5px",
+  textAlign: "left",
+  border: 0,
+  borderBottom: "1px solid var(--border)",
+  cursor: "pointer",
+};
 
 function Glyph({ children }: { children: string }) {
   return (
@@ -56,15 +67,11 @@ function newestFirst(events: Event[]): Event[] {
 function Banners({
   ui,
   now,
-  onConnections,
-  onAdd,
-  hideEmptyNote,
+  onNav,
 }: {
   ui: UiState;
   now: number;
-  onConnections: () => void;
-  onAdd: () => void;
-  hideEmptyNote: boolean;
+  onNav: (nav: MainNav) => void;
 }) {
   const snoozed =
     ui.snoozedUntilUtc && Date.parse(ui.snoozedUntilUtc) > now
@@ -79,7 +86,7 @@ function Banners({
           <Glyph>!</Glyph>Snoozed until {snoozed.toLocaleTimeString()}
         </div>
       )}
-      {ui.connections.length === 0 && !hideEmptyNote && (
+      {ui.connections.length === 0 && (
         <div
           className="banner"
           style={{ display: "flex", alignItems: "center", gap: 8 }}
@@ -87,7 +94,7 @@ function Banners({
           <span>
             <Glyph>!</Glyph>No connections yet.
           </span>
-          <button type="button" className="btn" onClick={onAdd}>
+          <button type="button" className="btn" onClick={() => onNav({ section: "connections", wizard: true })}>
             Add connection
           </button>
         </div>
@@ -98,18 +105,8 @@ function Banners({
             <button
               type="button"
               className="banner"
-              style={{
-                display: "block",
-                width: "100%",
-                color: "inherit",
-                font: "inherit",
-                fontSize: "11.5px",
-                textAlign: "left",
-                border: 0,
-                borderBottom: "1px solid var(--border)",
-                cursor: "pointer",
-              }}
-              onClick={onConnections}
+              style={linkBanner}
+              onClick={() => onNav({ section: "connections", connection: c.id })}
             >
               <Glyph>›</Glyph>
               {c.authMethod === "azcli"
@@ -118,12 +115,17 @@ function Banners({
             </button>
           )}
           {c.authState === "invalid" && (
-            <div className="banner sev-text-critical">
+            <button
+              type="button"
+              className="banner sev-text-critical"
+              style={linkBanner}
+              onClick={() => onNav({ section: "connections", connection: c.id })}
+            >
               <Glyph>!</Glyph>
               {c.authMethod === "azcli"
                 ? `Sign-in for ${c.id} was rejected`
                 : `${capitalize(c.secretLabel)} for ${c.id} was rejected`}
-            </div>
+            </button>
           )}
           {c.disabledSources.length > 0 && (
             <div className="banner sev-text-warn">
@@ -155,12 +157,6 @@ export function Pane() {
   const [count, setCount] = useState(0);
   const [ui, setUi] = useState<UiState | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const [view, setView] = useState<View>("records");
-  const [startWizard, setStartWizard] = useState(false);
-  const openConnections = (wizard: boolean) => {
-    setStartWizard(wizard);
-    setView("connections");
-  };
   const [error, setError] = useState<string | null>(null);
 
   const applyUi = useCallback((state: UiState) => {
@@ -168,6 +164,10 @@ export function Pane() {
     setNow(Date.now());
   }, []);
   const fail = useCallback((e: unknown) => setError(errorMessage(e)), []);
+  const openMain = useCallback(
+    (nav?: MainNav) => openMainWindow(nav).catch(fail),
+    [fail],
+  );
   const refresh = useCallback(
     () =>
       listUnviewed()
@@ -249,15 +249,16 @@ export function Pane() {
         <button
           type="button"
           className="btn btn-ghost btn-muted"
+          aria-label="Browse"
+          onClick={() => void openMain()}
+        >
+          browse
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost btn-muted"
           aria-label="Settings"
-          style={
-            view === "connections"
-              ? { background: "var(--hover)", color: "var(--strong)" }
-              : undefined
-          }
-          onClick={() =>
-            view === "records" ? openConnections(false) : setView("records")
-          }
+          onClick={() => void openMain({ section: "connections" })}
         >
           cfg
         </button>
@@ -266,9 +267,7 @@ export function Pane() {
         <Banners
           ui={ui}
           now={now}
-          onConnections={() => openConnections(false)}
-          onAdd={() => openConnections(true)}
-          hideEmptyNote={view === "connections"}
+          onNav={(nav) => void openMain(nav)}
         />
       )}
       {error && (
@@ -288,34 +287,25 @@ export function Pane() {
           </button>
         </div>
       )}
-      {view === "connections" ? (
-        <Connections
-          connections={ui?.connections ?? []}
-          secretsNative={ui?.secretsNative ?? true}
-          startWizard={startWizard}
-          onBack={() => setView("records")}
-        />
-      ) : (
-        <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
-          {events.length === 0 ? (
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                gap: 10,
-                padding: "48px 24px 24px",
-                color: "var(--muted)",
-              }}
-            >
-              <EyeIdle />
-              <span>All caught up</span>
-            </div>
-          ) : (
-            events.map((e) => <RecordRow key={e.id} event={e} onError={fail} />)
-          )}
-        </div>
-      )}
+      <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+        {events.length === 0 ? (
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              gap: 10,
+              padding: "48px 24px 24px",
+              color: "var(--muted)",
+            }}
+          >
+            <EyeIdle />
+            <span>All caught up</span>
+          </div>
+        ) : (
+          events.map((e) => <RecordRow key={e.id} event={e} onError={fail} />)
+        )}
+      </div>
       <VersionFooter />
     </div>
   );

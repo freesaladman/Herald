@@ -9,7 +9,10 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, pa
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use super::{HookRun, Result, Store, StoreError, Watermark};
+use super::{
+    EventQuery, HookRun, HookRunQuery, HookRunRecord, Result, Store, StoreError, SubjectGroup,
+    ValueCount, Watermark,
+};
 use crate::event::Event;
 
 const SCHEMA_VERSION: i64 = 3;
@@ -315,6 +318,137 @@ fn migrate_v2_to_v3_with(
     Ok(())
 }
 
+fn clamp_limit(limit: u32) -> u32 {
+    limit.clamp(1, 500)
+}
+
+/// `^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){0,5}$`.
+fn validate_path(path: &str) -> Result<()> {
+    let segments: Vec<&str> = path.split('.').collect();
+    let ok = segments.len() <= 6
+        && segments.iter().all(|s| {
+            let mut chars = s.chars();
+            chars
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        });
+    if ok {
+        Ok(())
+    } else {
+        Err(StoreError::InvalidQuery(format!(
+            "invalid field path `{path}`"
+        )))
+    }
+}
+
+/// SQL for the JSON value at the path bound as `?{param}`, as text; NULL when absent or null.
+/// json_extract would turn booleans into 1 and 0.
+fn json_text_sql(param: usize) -> String {
+    format!(
+        "CASE json_type(json, ?{param}) WHEN 'true' THEN 'true' WHEN 'false' THEN 'false'
+         ELSE CAST(json_extract(json, ?{param}) AS TEXT) END"
+    )
+}
+
+fn escape_like(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A WHERE clause under construction; every user value is bound, never formatted into the SQL.
+#[derive(Default)]
+struct Where {
+    clauses: Vec<String>,
+    params: Vec<rusqlite::types::Value>,
+}
+
+impl Where {
+    /// Binds a value and returns its 1-based parameter number.
+    fn bind(&mut self, v: impl Into<rusqlite::types::Value>) -> usize {
+        self.params.push(v.into());
+        self.params.len()
+    }
+
+    fn sql(&self) -> String {
+        if self.clauses.is_empty() {
+            "1".to_owned()
+        } else {
+            self.clauses.join(" AND ")
+        }
+    }
+
+    fn from_query(q: &EventQuery) -> Result<Self> {
+        let mut w = Self::default();
+        if let Some(c) = &q.connection {
+            let i = w.bind(c.clone());
+            w.clauses.push(format!("connection_id = ?{i}"));
+        }
+        if let Some(k) = &q.subject_key {
+            let i = w.bind(k.clone());
+            w.clauses.push(format!("subject_key = ?{i}"));
+        }
+        if let Some(t) = q.after_utc {
+            let i = w.bind(ts(t));
+            w.clauses.push(format!("occurred_utc >= ?{i}"));
+        }
+        if let Some(t) = q.before_utc {
+            let i = w.bind(ts(t));
+            w.clauses.push(format!("occurred_utc < ?{i}"));
+        }
+        if !q.types.is_empty() {
+            let mut any = Vec::new();
+            for t in &q.types {
+                if t.contains('*') {
+                    let pattern = t.split('*').map(escape_like).collect::<Vec<_>>().join("%");
+                    let i = w.bind(pattern);
+                    any.push(format!("type LIKE ?{i} ESCAPE '\\'"));
+                } else {
+                    let i = w.bind(t.clone());
+                    any.push(format!("type = ?{i}"));
+                }
+            }
+            w.clauses.push(format!("({})", any.join(" OR ")));
+        }
+        if !q.levels.is_empty() {
+            let mut marks = Vec::new();
+            for l in &q.levels {
+                marks.push(format!("?{}", w.bind(l.as_str().to_owned())));
+            }
+            w.clauses.push(format!(
+                "json_extract(json, '$.level') IN ({})",
+                marks.join(", ")
+            ));
+        }
+        if let Some(text) = q.text.as_deref().filter(|t| !t.is_empty()) {
+            let i = w.bind(format!("%{}%", escape_like(text)));
+            w.clauses.push(format!(
+                "(json_extract(json, '$.title') LIKE ?{i} ESCAPE '\\'
+                  OR json_extract(json, '$.subtitle') LIKE ?{i} ESCAPE '\\'
+                  OR json_extract(json, '$.actor.displayName') LIKE ?{i} ESCAPE '\\'
+                  OR subject_key LIKE ?{i} ESCAPE '\\')"
+            ));
+        }
+        for f in &q.fields {
+            validate_path(&f.path)?;
+            let p = w.bind(format!("$.{}", f.path));
+            let v = w.bind(f.value.clone());
+            w.clauses
+                .push(format!("LOWER({}) = LOWER(?{v})", json_text_sql(p)));
+        }
+        if q.unviewed_only {
+            w.clauses.push("viewed_utc IS NULL".to_owned());
+        }
+        Ok(w)
+    }
+}
+
 /// Sync methods kept so existing callers compile; the `Store` impl below delegates to them.
 impl SqliteStore {
     /// Opens (creating if needed) a read-write database and migrates its schema.
@@ -433,13 +567,13 @@ impl SqliteStore {
 
     fn get_event(&self, id: &str) -> Result<Option<Event>> {
         Ok(self
-            .query_events("SELECT json, {seq} FROM events WHERE id = ?1", params![id])?
+            .select_events("SELECT json, {seq} FROM events WHERE id = ?1", params![id])?
             .pop())
     }
 
     /// `sql` selects `json` then `{seq}`, which becomes `seq`, or `NULL` on a v1 database.
     /// `Event.seq` always comes from the column, never from the stored json.
-    fn query_events(&self, sql: &str, p: impl rusqlite::Params) -> Result<Vec<Event>> {
+    fn select_events(&self, sql: &str, p: impl rusqlite::Params) -> Result<Vec<Event>> {
         let sql = sql.replace("{seq}", if self.has_seq { "seq" } else { "NULL" });
         let conn = self.lock()?;
         let mut stmt = conn.prepare(&sql)?;
@@ -459,7 +593,7 @@ impl SqliteStore {
     /// Events with `seq > after`, ascending.
     fn events_after_seq(&self, after: u64, limit: u32) -> Result<Vec<Event>> {
         self.require_seq()?;
-        self.query_events(
+        self.select_events(
             "SELECT json, {seq} FROM events WHERE seq > ?1 ORDER BY seq ASC LIMIT ?2",
             params![i64::try_from(after).unwrap_or(i64::MAX), limit],
         )
@@ -502,7 +636,7 @@ impl SqliteStore {
     /// column and listed alerting events only.
     fn unviewed(&self, limit: u32) -> Result<Vec<Event>> {
         let column = if self.has_pane { "pane" } else { "alert" };
-        self.query_events(
+        self.select_events(
             &format!(
                 "SELECT json, {{seq}} FROM events WHERE {column} = 1 AND viewed_utc IS NULL
                  ORDER BY occurred_utc DESC, id LIMIT ?1"
@@ -545,11 +679,114 @@ impl SqliteStore {
 
     /// Events with `occurred_utc >= since`, oldest first.
     fn events_since(&self, since: DateTime<Utc>, limit: u32) -> Result<Vec<Event>> {
-        self.query_events(
+        self.select_events(
             "SELECT json, {seq} FROM events WHERE occurred_utc >= ?1
              ORDER BY occurred_utc ASC, id LIMIT ?2",
             params![ts(since), limit],
         )
+    }
+
+    fn query_events_page(
+        &self,
+        query: &EventQuery,
+        before_seq: Option<u64>,
+        limit: u32,
+    ) -> Result<Vec<Event>> {
+        self.require_seq()?;
+        let mut w = Where::from_query(query)?;
+        if let Some(b) = before_seq {
+            let i = w.bind(i64::try_from(b).unwrap_or(i64::MAX));
+            w.clauses.push(format!("seq < ?{i}"));
+        }
+        let l = w.bind(i64::from(clamp_limit(limit)));
+        self.select_events(
+            &format!(
+                "SELECT json, {{seq}} FROM events WHERE {} ORDER BY seq DESC LIMIT ?{l}",
+                w.sql()
+            ),
+            rusqlite::params_from_iter(w.params),
+        )
+    }
+
+    fn query_subject_groups(
+        &self,
+        query: &EventQuery,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<SubjectGroup>> {
+        self.require_seq()?;
+        let mut w = Where::from_query(query)?;
+        let l = w.bind(i64::from(clamp_limit(limit)));
+        let o = w.bind(i64::from(offset));
+        let sql = format!(
+            "SELECT g.subject_key, g.n, g.unviewed, g.first_utc, g.last_utc, e.json, e.seq
+             FROM (SELECT subject_key, COUNT(*) AS n, SUM(viewed_utc IS NULL) AS unviewed,
+                          MIN(occurred_utc) AS first_utc, MAX(occurred_utc) AS last_utc,
+                          MAX(seq) AS max_seq
+                   FROM events WHERE {} GROUP BY subject_key) g
+             JOIN events e ON e.seq = g.max_seq
+             ORDER BY g.last_utc DESC, g.subject_key LIMIT ?{l} OFFSET ?{o}",
+            w.sql()
+        );
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(w.params), |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, u32>(1)?,
+                r.get::<_, u32>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, i64>(6)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (subject_key, count, unviewed, first, last, json, seq) = row?;
+            let mut latest: Event = serde_json::from_str(&json)?;
+            latest.seq = Some(seq.cast_unsigned());
+            out.push(SubjectGroup {
+                subject_key,
+                count,
+                unviewed,
+                first_utc: parse_ts(&first)?,
+                last_utc: parse_ts(&last)?,
+                latest,
+            });
+        }
+        Ok(out)
+    }
+
+    fn distinct_value_counts(
+        &self,
+        connection: Option<&str>,
+        path: &str,
+        limit: u32,
+    ) -> Result<Vec<ValueCount>> {
+        validate_path(path)?;
+        let mut w = Where::default();
+        if let Some(c) = connection {
+            let i = w.bind(c.to_owned());
+            w.clauses.push(format!("connection_id = ?{i}"));
+        }
+        let p = w.bind(format!("$.{path}"));
+        let l = w.bind(i64::from(clamp_limit(limit)));
+        let sql = format!(
+            "SELECT v, COUNT(*) AS n FROM (SELECT {} AS v FROM events WHERE {})
+             WHERE v IS NOT NULL GROUP BY v ORDER BY n DESC, v LIMIT ?{l}",
+            json_text_sql(p),
+            w.sql()
+        );
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(w.params), |r| {
+            Ok(ValueCount {
+                value: r.get(0)?,
+                count: r.get(1)?,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     fn get_watermark(&self, key: &str) -> Result<Option<Watermark>> {
@@ -624,6 +861,57 @@ impl SqliteStore {
             ],
         )?;
         Ok(())
+    }
+
+    fn hook_run_records(&self, q: &HookRunQuery) -> Result<Vec<HookRunRecord>> {
+        let mut w = Where::default();
+        if let Some(h) = &q.hook {
+            let i = w.bind(h.clone());
+            w.clauses.push(format!("hook = ?{i}"));
+        }
+        if let Some(e) = &q.event_id {
+            let i = w.bind(e.clone());
+            w.clauses.push(format!("event_id = ?{i}"));
+        }
+        if let Some(b) = q.before_id {
+            let i = w.bind(b);
+            w.clauses.push(format!("id < ?{i}"));
+        }
+        let l = w.bind(i64::from(clamp_limit(q.limit)));
+        let sql = format!(
+            "SELECT id, hook, event_id, started_utc, finished_utc, exit_code, error, stderr_tail
+             FROM hook_runs WHERE {} ORDER BY id DESC LIMIT ?{l}",
+            w.sql()
+        );
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(w.params.iter()), |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, Option<i32>>(5)?,
+                r.get::<_, Option<String>>(6)?,
+                r.get::<_, Option<String>>(7)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, hook, event_id, started, finished, exit_code, error, stderr_tail) = row?;
+            out.push(HookRunRecord {
+                id,
+                hook,
+                event_id,
+                started_utc: parse_ts(&started)?,
+                finished_utc: finished.as_deref().map(parse_ts).transpose()?,
+                exit_code,
+                error,
+                stderr_tail,
+            });
+        }
+        Ok(out)
     }
 
     fn get_ui_state(&self, key: &str) -> Result<Option<String>> {
@@ -779,6 +1067,45 @@ impl Store for SqliteStore {
 
     fn oldest_seq<'a>(&'a self) -> BoxFuture<'a, Result<Option<u64>>> {
         self.blocking(|s| s.oldest_seq())
+    }
+
+    fn query_subjects<'a>(
+        &'a self,
+        query: &'a EventQuery,
+        offset: u32,
+        limit: u32,
+    ) -> BoxFuture<'a, Result<Vec<SubjectGroup>>> {
+        let query = query.clone();
+        self.blocking(move |s| s.query_subject_groups(&query, offset, limit))
+    }
+
+    fn query_events<'a>(
+        &'a self,
+        query: &'a EventQuery,
+        before_seq: Option<u64>,
+        limit: u32,
+    ) -> BoxFuture<'a, Result<Vec<Event>>> {
+        let query = query.clone();
+        self.blocking(move |s| s.query_events_page(&query, before_seq, limit))
+    }
+
+    fn distinct_values<'a>(
+        &'a self,
+        connection: Option<&'a str>,
+        path: &'a str,
+        limit: u32,
+    ) -> BoxFuture<'a, Result<Vec<ValueCount>>> {
+        let connection = connection.map(str::to_owned);
+        let path = path.to_owned();
+        self.blocking(move |s| s.distinct_value_counts(connection.as_deref(), &path, limit))
+    }
+
+    fn hook_runs<'a>(
+        &'a self,
+        query: &'a HookRunQuery,
+    ) -> BoxFuture<'a, Result<Vec<HookRunRecord>>> {
+        let query = query.clone();
+        self.blocking(move |s| s.hook_run_records(&query))
     }
 
     fn store_id<'a>(&'a self) -> BoxFuture<'a, Result<String>> {

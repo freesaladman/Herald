@@ -128,7 +128,9 @@ mod tests {
     use crate::event::{ConnectionRef, RepoRef, Severity, event_types as t};
     use crate::provider::ProviderRegistry;
     use crate::store::SqliteStore;
-    use crate::store::{HookRun, Watermark};
+    use crate::store::{
+        EventQuery, HookRun, HookRunQuery, HookRunRecord, SubjectGroup, ValueCount, Watermark,
+    };
     use crate::testing::{FakeProvider, FakeProviderFactory};
     use chrono::{DateTime, Utc};
     use futures_util::future::BoxFuture;
@@ -243,6 +245,36 @@ mod tests {
         }
         fn oldest_seq<'a>(&'a self) -> BoxFuture<'a, Result<Option<u64>, StoreError>> {
             self.0.oldest_seq()
+        }
+        fn query_subjects<'a>(
+            &'a self,
+            query: &'a EventQuery,
+            offset: u32,
+            limit: u32,
+        ) -> BoxFuture<'a, Result<Vec<SubjectGroup>, StoreError>> {
+            self.0.query_subjects(query, offset, limit)
+        }
+        fn query_events<'a>(
+            &'a self,
+            query: &'a EventQuery,
+            before_seq: Option<u64>,
+            limit: u32,
+        ) -> BoxFuture<'a, Result<Vec<Event>, StoreError>> {
+            self.0.query_events(query, before_seq, limit)
+        }
+        fn distinct_values<'a>(
+            &'a self,
+            connection: Option<&'a str>,
+            path: &'a str,
+            limit: u32,
+        ) -> BoxFuture<'a, Result<Vec<ValueCount>, StoreError>> {
+            self.0.distinct_values(connection, path, limit)
+        }
+        fn hook_runs<'a>(
+            &'a self,
+            query: &'a HookRunQuery,
+        ) -> BoxFuture<'a, Result<Vec<HookRunRecord>, StoreError>> {
+            self.0.hook_runs(query)
         }
         fn store_id<'a>(&'a self) -> BoxFuture<'a, Result<String, StoreError>> {
             self.0.store_id()

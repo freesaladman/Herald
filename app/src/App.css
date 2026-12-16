@@ -1708,8 +1708,12 @@ body[data-route="main"] #root {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-top: 18px;
-  border-top: 1px solid var(--border-2);
+  padding: 18px 0;
+  border-top: 1px solid var(--border-3);
+}
+
+.main-window .editor-sub > button {
+  align-self: flex-start;
 }
 
 .main-window .editor-sub > .editor-row,

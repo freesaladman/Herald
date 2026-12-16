@@ -5,6 +5,7 @@ import {
   activateRecord,
   ApiError,
   explainHooks,
+  listHooks,
   listHookRuns,
   markViewed,
   queryEvents,
@@ -12,6 +13,7 @@ import {
   runHookNow,
   type Event,
   type EventQuery,
+  type HookConfig,
   type HookExplain,
   type HookRun,
   type HookRunRecord,
@@ -28,11 +30,22 @@ function localTime(utc: string | null): string {
   return Number.isNaN(d.getTime()) ? utc : d.toLocaleString();
 }
 
-export function RunLine({ run }: { run: HookRun }) {
+export function RunLine({ run, nullExitFails = false }: { run: HookRun; nullExitFails?: boolean }) {
+  // Run-type hooks finish with an exit code, so none and no error means a signal killed it. Action hooks never have one.
+  const killed = nullExitFails && !run.error && run.finishedUtc !== null && run.exitCode === null;
+  const failed = killed || !!run.error || (run.exitCode !== null && run.exitCode !== 0);
+  const state = failed ? "failed" : run.finishedUtc ? "ok" : "started";
+  const glyph = state === "ok" ? "\u2713" : state === "failed" ? "\u2717" : "started";
   return (
     <div className="detail-run">
       <div>
-        {`${run.hook} | ${localTime(run.startedUtc)} | exit ${run.exitCode ?? "none"}`}
+        <span
+          className={`run-glyph run-glyph-${state}`}
+          title={killed ? "killed by signal" : undefined}
+        >
+          {glyph}
+        </span>
+        {` ${run.hook} | ${localTime(run.startedUtc)} | exit ${run.exitCode ?? "none"}`}
       </div>
       {run.error && <div className="detail-error">{run.error}</div>}
       {run.stderrTail && <pre className="detail-pre">{run.stderrTail}</pre>}
@@ -128,6 +141,7 @@ function EventDetailBody({
   const [runs, setRuns] = useState<HookRunRecord[]>([]);
   const [moreRuns, setMoreRuns] = useState(false);
   const [explain, setExplain] = useState<HookExplain[]>([]);
+  const [hooks, setHooks] = useState<HookConfig[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<HookExplain | null>(null);
   const [running, setRunning] = useState<string | null>(null);
@@ -171,6 +185,9 @@ function EventDetailBody({
         setRuns(r ?? []);
         setMoreRuns((r ?? []).length >= RUN_PAGE);
       })
+      .catch((e) => alive.current && setError(message(e)));
+    listHooks()
+      .then((x) => alive.current && setHooks(x ?? []))
       .catch((e) => alive.current && setError(message(e)));
     explainHooks(id)
       .then((x) => alive.current && setExplain(x ?? []))
@@ -281,6 +298,12 @@ function EventDetailBody({
     }
   };
 
+  // Unknown hook (deleted or not loaded yet) is not assumed to be run-type.
+  const isRunHook = (name: string) => {
+    const h = hooks.find((x) => x.name === name);
+    return h !== undefined && !h.action;
+  };
+
   const activity = group
     ? `${localTime(group.firstUtc)} to ${localTime(group.lastUtc)}`
     : localTime(event.occurredUtc);
@@ -348,11 +371,6 @@ function EventDetailBody({
                 </button>
               )}
               {showMark && markMore && <span className="detail-note">more remain, click again</span>}
-              {event.url && (
-                <button type="button" className="btn btn-ghost" onClick={open}>
-                  open
-                </button>
-              )}
             </div>
           </div>
           <div className="detail-right">
@@ -371,7 +389,7 @@ function EventDetailBody({
         <Section storageKey="herald.detail.hookRuns" label="hook runs">
           {runs.length === 0 && <div className="muted">no runs</div>}
           {runs.map((r) => (
-            <RunLine key={r.id} run={r} />
+            <RunLine key={r.id} run={r} nullExitFails={isRunHook(r.hook)} />
           ))}
           {moreRuns && (
             <button type="button" className="btn btn-ghost" onClick={() => void loadMoreRuns()}>
@@ -423,7 +441,7 @@ function EventDetailBody({
           )}
           {result && (
             <div className="detail-result" aria-label="Run result">
-              <RunLine run={result} />
+              <RunLine run={result} nullExitFails={isRunHook(result.hook)} />
             </div>
           )}
         </Section>

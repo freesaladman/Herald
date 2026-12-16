@@ -173,6 +173,26 @@ describe("HooksView", () => {
     });
   });
 
+  it("marks a signal-killed run-hook run failed in RUNS, but not an action hook run", async () => {
+    mockIPC((cmd) => {
+      if (cmd === "list_hooks") return [hook("notify"), hook("open", { action: "open-url", run: null })];
+      if (cmd === "list_hook_runs")
+        return [
+          { ...runRec(2), hook: "notify", eventId: "ea", exitCode: null },
+          { ...runRec(1), hook: "open", eventId: "eb", exitCode: null },
+        ];
+      if (cmd === "list_hook_last_runs") return [];
+      return null;
+    });
+    render(<HooksView />);
+    const killed = (await screen.findByText("notify \u2190 ea")).closest(".run-row") as HTMLElement;
+    expect(killed.className).toContain("run-failed");
+    expect(within(killed).getByTitle("killed by signal")).toBeTruthy();
+    const fine = screen.getByText("open \u2190 eb").closest(".run-row") as HTMLElement;
+    expect(fine.className).toContain("run-ok");
+    expect(within(fine).queryByTitle("killed by signal")).toBeNull();
+  });
+
   it("drops a slow page for a hook that is no longer selected", async () => {
     const user = userEvent.setup();
     let release = () => {};
@@ -291,12 +311,10 @@ describe("HooksView", () => {
     expect(screen.getAllByRole("group", { name: /hook/i }).length).toBe(1);
   });
 
-  it("shows counts and the on/off summary", async () => {
+  it("shows the page heading without a count summary", async () => {
     setup();
-    expect(await screen.findByText("# hooks [2]")).toBeTruthy();
-    expect(screen.getByText("2 on \u00B7 0 off")).toBeTruthy();
-    await userEvent.setup().click(screen.getByRole("button", { name: "Disable open" }));
-    expect(await screen.findByText("1 on \u00B7 1 off")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "hooks" })).toBeTruthy();
+    expect(screen.queryByText(/\d+ on/)).toBeNull();
   });
 
   it("derives each card status from the last run, disabled first", async () => {

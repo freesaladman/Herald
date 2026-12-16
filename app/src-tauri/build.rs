@@ -15,6 +15,7 @@ const COMMANDS: &[&str] = &[
     "toast_resize",
     "hide_pane",
     "list_providers",
+    "list_event_types",
     "get_connection_draft",
     "test_draft_connection",
     "list_draft_scopes",

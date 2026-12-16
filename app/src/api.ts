@@ -352,6 +352,7 @@ export const clearSecret = (connectionId: string) =>
 export const testConnection = (connectionId: string) =>
   call<Identity>("test_connection", { connectionId });
 export const listProviders = () => call<ProviderDescriptor[]>("list_providers");
+export const listEventTypes = () => call<string[]>("list_event_types");
 export const getConnectionDraft = (id: string) =>
   call<ConnectionDraft>("get_connection_draft", { id });
 export const testDraftConnection = (

@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { Event, HookExplain, HookRunRecord, SubjectGroup } from "../api";
-import { EventDetail } from "./EventDetail";
+import { EventDetail, RunLine } from "./EventDetail";
 
 const event = {
   id: "e1",
@@ -55,6 +55,7 @@ function setup(
     calls.push(cmd);
     if (cmd === "list_hook_runs") return runs;
     if (cmd === "explain_hooks") return explain;
+    if (cmd === "list_hooks") return [];
     if (cmd === "preview_run_now") {
       await opts.previewGate;
       return { ...explain[0], ...opts.preview };
@@ -101,6 +102,56 @@ describe("EventDetail", () => {
     expect(link.closest(".detail-header")).toBeTruthy();
     await user.click(link);
     await waitFor(() => expect(calls).toContain("activate_record"));
+  });
+
+  it("has no separate open button next to the title link", () => {
+    setup();
+    cleanup();
+    render(<EventDetail event={{ ...event, url: "https://example.com/1" }} onClose={() => {}} />);
+    expect(screen.queryByRole("button", { name: "open" })).toBeNull();
+  });
+
+  it("marks a finished run with no exit code as killed by signal only for run-type hooks", () => {
+    const killed = { ...run, exitCode: null, error: null };
+    const { rerender } = render(<RunLine run={killed} nullExitFails />);
+    expect(screen.getByTitle("killed by signal").className).toContain("run-glyph-failed");
+    rerender(<RunLine run={killed} />);
+    expect(screen.queryByTitle("killed by signal")).toBeNull();
+    expect(document.querySelector(".run-glyph-ok")).toBeTruthy();
+    rerender(<RunLine run={{ ...killed, finishedUtc: null }} nullExitFails />);
+    expect(document.querySelector(".run-glyph-failed")).toBeNull();
+  });
+
+  it("history marks null-exit runs failed only for run-type hooks, even when disabled", async () => {
+    const user = userEvent.setup();
+    const base = { enabled: true, on: [], match: {}, env: {}, catch_up: false, respect_snooze: true, include_test: false, detached: false, timeout_secs: 30, debounce_secs: 0 };
+    const hooks = [
+      { ...base, name: "runner", run: { argv: ["x"] } },
+      { ...base, name: "off-runner", enabled: false, run: { argv: ["x"] } },
+      { ...base, name: "opener", action: "open-url" },
+    ];
+    const rows = ["runner", "off-runner", "opener", "gone"].map((hook, i) => ({
+      ...run,
+      id: i + 1,
+      hook,
+      exitCode: null,
+      stderrTail: null,
+    }));
+    mockIPC(async (cmd) => {
+      if (cmd === "list_hook_runs") return rows;
+      if (cmd === "list_hooks") return hooks;
+      if (cmd === "explain_hooks") return [];
+      return null;
+    });
+    render(<EventDetail event={event} onClose={() => {}} />);
+    await openSection(user, "hook runs");
+    await waitFor(() => expect(document.querySelectorAll(".run-glyph-failed")).toHaveLength(2));
+    const glyphOf = (name: string) =>
+      screen.getByText(new RegExp(`^${name} \\|`)).querySelector(".run-glyph")?.className ?? "";
+    expect(glyphOf("runner")).toContain("run-glyph-failed");
+    expect(glyphOf("off-runner")).toContain("run-glyph-failed");
+    expect(glyphOf("opener")).toContain("run-glyph-ok");
+    expect(glyphOf("gone")).toContain("run-glyph-ok");
   });
 
   it("renders a plain title without a link when there is no url", () => {
@@ -151,6 +202,7 @@ describe("EventDetail", () => {
         return rows.slice(0, q.limit);
       }
       if (cmd === "explain_hooks") return [];
+      if (cmd === "list_hooks") return [];
       return null;
     });
     render(<EventDetail event={event} onClose={() => {}} />);

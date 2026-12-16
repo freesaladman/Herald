@@ -3,6 +3,7 @@ import {
   ApiError,
   distinctValues,
   getHookToml,
+  listEventTypes,
   previewHookMatches,
   saveHook,
   saveHookToml,
@@ -34,6 +35,14 @@ export const NEW_HOOK: HookConfig = {
   debounce_secs: 0,
 };
 
+// Locked rows show a masked value; prev holds the old value while a replacement is typed.
+interface EnvRow {
+  key: string;
+  value: string;
+  locked: boolean;
+  prev?: string;
+}
+
 interface Form {
   name: string;
   on: string[];
@@ -42,7 +51,7 @@ interface Form {
   run: Record<Os, string[]>;
   match: Array<{ key: string; values: string[]; emptyList?: boolean; kept?: number }>;
   cwd: string;
-  env: Array<{ key: string; value: string }>;
+  env: EnvRow[];
   catch_up: boolean;
   respect_snooze: boolean;
   include_test: boolean;
@@ -68,7 +77,7 @@ function toForm(h: HookConfig): Form {
       kept: Array.isArray(v) ? v.length : 1,
     })),
     cwd: h.cwd ?? "",
-    env: Object.entries(h.env ?? {}).map(([key, value]) => ({ key, value })),
+    env: Object.entries(h.env ?? {}).map(([key, value]) => ({ key, value, locked: true })),
     catch_up: h.catch_up,
     respect_snooze: h.respect_snooze,
     include_test: h.include_test,
@@ -138,7 +147,7 @@ function toHook(f: Form): HookConfig {
     else if (m.emptyList) match[key] = [];
   }
   const env: Record<string, string> = {};
-  for (const e of f.env) if (e.key.trim()) env[e.key.trim()] = e.value;
+  for (const e of f.env) if (e.key.trim()) env[e.key.trim()] = e.value === "" && e.prev !== undefined ? e.prev : e.value;
   const num = (s: string, d: number) => (isCount(s) ? Number(s.trim()) : d);
   return {
     name: f.name.trim(),
@@ -166,7 +175,7 @@ const str = (s: string) =>
 const arr = (l: string[]) => `[${l.map(str).join(", ")}]`;
 
 // Minimal snippet: keys at their default are left out, like the backend writes them.
-export function hookToToml(h: HookConfig): string {
+export function hookToToml(h: HookConfig, maskEnv = false): string {
   const d = NEW_HOOK;
   const out = ["[[hooks]]", `name = ${str(h.name)}`, `on = ${arr(h.on)}`];
   if (h.action) out.push(`action = ${str(h.action)}`);
@@ -181,7 +190,7 @@ export function hookToToml(h: HookConfig): string {
   );
   if (mt.length > 0) out.push(`match = { ${mt.join(", ")} }`);
   if (h.cwd) out.push(`cwd = ${str(h.cwd)}`);
-  const ev = Object.entries(h.env).map(([k, v]) => `${str(k)} = ${str(v)}`);
+  const ev = Object.entries(h.env).map(([k, v]) => `${str(k)} = ${str(maskEnv ? "********" : v)}`);
   if (ev.length > 0) out.push(`env = { ${ev.join(", ")} }`);
   for (const k of ["enabled", "catch_up", "respect_snooze", "include_test", "detached"] as const) {
     if (h[k] !== d[k]) out.push(`${k} = ${h[k]}`);
@@ -245,6 +254,33 @@ function PreviewPanel({ hasOn, preview }: { hasOn: boolean; preview: Preview }) 
       <h3 className="editor-heading">WOULD HAVE FIRED TODAY</h3>
       {body}
     </section>
+  );
+}
+
+const iconProps = {
+  width: 14,
+  height: 14,
+  viewBox: "0 0 16 16",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: 1.5,
+  "aria-hidden": true,
+  style: { display: "block", flex: "none" },
+} as const;
+
+function FormIcon() {
+  return (
+    <svg {...iconProps}>
+      <path d="M2 4h3M7 4h7M2 8h3M7 8h7M2 12h3M7 12h7" />
+    </svg>
+  );
+}
+
+function CodeIcon() {
+  return (
+    <svg {...iconProps}>
+      <path d="M5.5 4L1.5 8l4 4M10.5 4l4 4-4 4M9 3l-2 10" />
+    </svg>
   );
 }
 
@@ -434,6 +470,11 @@ export function HookEditor({
   const [pending, setPending] = useState<Pending>(null);
   const [preview, setPreview] = useState<Preview>({ state: "loading" });
   const [seen, setSeen] = useState<ValueCount[]>([]);
+  const [typesOpen, setTypesOpen] = useState(false);
+  const typesFilterRef = useRef<HTMLInputElement>(null);
+  const [typesFilter, setTypesFilter] = useState("");
+  const [allTypes, setAllTypes] = useState<string[] | null>(null);
+  const [typesError, setTypesError] = useState<string | null>(null);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -463,6 +504,21 @@ export function HookEditor({
   const hasOn = built.on.length > 0;
   const previewOn = view === "form" && hasOn;
   const dirty = view === "form" ? formDirty : tomlDirty;
+
+  useEffect(() => {
+    if (!typesOpen || allTypes !== null) return;
+    let live = true;
+    listEventTypes()
+      .then((v) => {
+        if (live) setAllTypes(Array.isArray(v) ? v : []);
+      })
+      .catch((e: unknown) => {
+        if (live) setTypesError(e instanceof Error ? e.message : String(e));
+      });
+    return () => {
+      live = false;
+    };
+  }, [typesOpen, allTypes]);
 
   useEffect(() => {
     let live = true;
@@ -502,6 +558,7 @@ export function HookEditor({
   const enterToml = async () => {
     setError(null);
     setView("toml");
+    setTypesOpen(false);
     if (originalName === null) {
       const t = hookToToml(toHook(form));
       setToml(t);
@@ -577,20 +634,37 @@ export function HookEditor({
       role="group"
       aria-label={original ? `Edit hook ${original.name}` : "New hook"}
       onKeyDown={(e) => {
-        if (e.key === "Escape" && pending === null) requestClose();
+        if (e.key !== "Escape" || pending !== null) return;
+        if (typesOpen) setTypesOpen(false);
+        else requestClose();
       }}
     >
-      <div className="detail-actions">
+      <div className="editor-head">
         <strong>{original ? `Edit ${original.name}` : "New hook"}</strong>
-        <button
-          type="button"
-          className="btn btn-ghost"
-          aria-pressed={view === "toml"}
-          disabled={loading || saving}
-          onClick={switchView}
-        >
-          View as TOML
-        </button>
+        <div className="view-switch" role="radiogroup" aria-label="Editor view">
+          <button
+            type="button"
+            role="radio"
+            aria-checked={view === "form"}
+            aria-label="form"
+            title="Form"
+            disabled={loading || saving}
+            onClick={() => view !== "form" && switchView()}
+          >
+            <FormIcon />
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={view === "toml"}
+            aria-label="toml"
+            title="TOML"
+            disabled={loading || saving}
+            onClick={() => view !== "toml" && switchView()}
+          >
+            <CodeIcon />
+          </button>
+        </div>
       </div>
 
       {view === "toml" ? (
@@ -629,21 +703,70 @@ export function HookEditor({
                 onChange={(v) => set("on", v)}
               />
             </div>
-            {seen.some((s) => !built.on.includes(s.value)) && (
-              <div className="seen-chips" role="group" aria-label="Common event types">
-                <span className="muted">common:</span>
-                {seen
-                  .filter((s) => !built.on.includes(s.value))
-                  .map((s) => (
-                    <button
-                      key={s.value}
-                      type="button"
-                      className="chip seen-chip"
-                      onClick={() => set("on", mergeOn(form.on, s.value))}
-                    >
-                      {`${s.value} (${s.count})`}
-                    </button>
-                  ))}
+            <div className="seen-chips" role="group" aria-label="Common event types">
+              <span className="muted">common:</span>
+              {seen
+                .filter((s) => !built.on.includes(s.value))
+                .slice(0, 10)
+                .map((s) => (
+                  <button
+                    key={s.value}
+                    type="button"
+                    className="chip seen-chip"
+                    onClick={() => set("on", mergeOn(form.on, s.value))}
+                  >
+                    {`${s.value} (${s.count})`}
+                  </button>
+                ))}
+              <button
+                type="button"
+                className="chip seen-chip"
+                aria-expanded={typesOpen}
+                onClick={() => {
+                  setTypesError(null);
+                  setTypesOpen((o) => !o);
+                }}
+              >
+                all types
+              </button>
+            </div>
+            {typesOpen && (
+              <div className="type-picker">
+                <input
+                  ref={typesFilterRef}
+                  autoFocus
+                  aria-label="Filter event types"
+                  placeholder="filter"
+                  value={typesFilter}
+                  onChange={(e) => setTypesFilter(e.target.value)}
+                />
+                {typesError ? (
+                  <div className="muted" role="alert">
+                    {`Could not load event types: ${typesError}`}
+                  </div>
+                ) : allTypes === null ? (
+                  <div className="muted">Loading event types...</div>
+                ) : (
+                  <div className="type-picker-list">
+                    {allTypes
+                      .filter((t) => t.toLowerCase().includes(typesFilter.trim().toLowerCase()))
+                      .map((t) => (
+                        <button
+                          key={t}
+                          type="button"
+                          aria-pressed={built.on.includes(t)}
+                          disabled={built.on.includes(t)}
+                          onClick={() => {
+                            set("on", mergeOn(form.on, t));
+                            // The picked entry disables itself; keep focus inside the picker.
+                            typesFilterRef.current?.focus();
+                          }}
+                        >
+                          {t}
+                        </button>
+                      ))}
+                  </div>
+                )}
               </div>
             )}
           </section>
@@ -761,42 +884,75 @@ export function HookEditor({
             </div>
 
             <div className="editor-label">Environment</div>
-            {form.env.map((v, i) => (
-              <div key={i} className="editor-row">
-                <input
-                  aria-label={`Env name ${i + 1}`}
-                  value={v.key}
-                  onChange={(e) =>
-                    set(
-                      "env",
-                      form.env.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)),
-                    )
-                  }
-                />
-                <input
-                  aria-label={`Env value ${i + 1}`}
-                  value={v.value}
-                  onChange={(e) =>
-                    set(
-                      "env",
-                      form.env.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)),
-                    )
-                  }
-                />
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  aria-label={`Remove env ${i + 1}`}
-                  onClick={() => set("env", form.env.filter((_, j) => j !== i))}
-                >
-                  Remove
-                </button>
+            <div className="editor-hint">Passed to the command's environment.</div>
+            {form.env.length > 0 && (
+              <div className="editor-row editor-env-head" aria-hidden="true">
+                <span>name</span>
+                <span>value</span>
               </div>
-            ))}
+            )}
+            {form.env.map((v, i) => {
+              const patch = (p: Partial<EnvRow>) =>
+                set(
+                  "env",
+                  form.env.map((x, j) => (j === i ? { ...x, ...p } : x)),
+                );
+              const commit = () => {
+                if (v.value !== "") patch({ locked: true, prev: undefined });
+                else if (v.prev !== undefined) patch({ value: v.prev, locked: true, prev: undefined });
+              };
+              return (
+                <div key={i} className="editor-row">
+                  <input
+                    aria-label={`Env name ${i + 1}`}
+                    value={v.key}
+                    onChange={(e) => patch({ key: e.target.value })}
+                  />
+                  {v.locked ? (
+                    <>
+                      <input aria-label={`Env value ${i + 1}`} value="••••••••" readOnly />
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        aria-label={`Edit value ${i + 1}`}
+                        onClick={() => patch({ locked: false, prev: v.value, value: "" })}
+                      >
+                        edit
+                      </button>
+                    </>
+                  ) : (
+                    <input
+                      aria-label={`Env value ${i + 1}`}
+                      value={v.value}
+                      autoFocus={v.prev !== undefined}
+                      onChange={(e) => patch({ value: e.target.value })}
+                      onBlur={commit}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          commit();
+                        } else if (e.key === "Escape" && v.prev !== undefined) {
+                          e.stopPropagation();
+                          patch({ value: v.prev, locked: true, prev: undefined });
+                        }
+                      }}
+                    />
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    aria-label={`Remove env ${i + 1}`}
+                    onClick={() => set("env", form.env.filter((_, j) => j !== i))}
+                  >
+                    Remove
+                  </button>
+                </div>
+              );
+            })}
             <button
               type="button"
               className="btn btn-ghost"
-              onClick={() => set("env", [...form.env, { key: "", value: "" }])}
+              onClick={() => set("env", [...form.env, { key: "", value: "", locked: false }])}
             >
               Add env
             </button>
@@ -857,7 +1013,7 @@ export function HookEditor({
           />
           <section className="editor-section" aria-label="Writes to config.toml">
             <h3 className="editor-heading">WRITES TO config.toml</h3>
-            <pre className="editor-toml-preview">{hookToToml(built)}</pre>
+            <pre className="editor-toml-preview">{hookToToml(built, true)}</pre>
           </section>
         </aside>
         </div>

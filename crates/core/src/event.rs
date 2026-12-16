@@ -408,6 +408,15 @@ pub mod event_types {
     pub const RECORD_ACTIVATED: &str = "record.activated";
     pub const TIMER_FIRED: &str = "timer.fired";
 
+    /// Types core itself emits (app and system events), for pickers that list every type.
+    pub const CORE: &[&str] = &[
+        CATCHUP_SUMMARY,
+        AUTH_FAILED,
+        SOURCE_DISABLED,
+        RECORD_ACTIVATED,
+        TIMER_FIRED,
+    ];
+
     /// True for system-originated types (the classifier forces actor kind System):
     /// run.*, release.*, deploy.*, approval.*, pr.policy.changed, pr.conflicts.*,
     /// pr.rereview.needed, issue.new, issue.regressed, catchup.summary, auth.failed,
@@ -1147,6 +1156,17 @@ mod tests {
         ];
         for s in not_system {
             assert!(!is_system_type(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn core_types_are_system_except_record_activated() {
+        for s in event_types::CORE {
+            assert_eq!(
+                event_types::is_system_type(s),
+                *s != event_types::RECORD_ACTIVATED,
+                "{s}"
+            );
         }
     }
 

@@ -12,6 +12,7 @@
     "allow-clear-secret",
     "allow-test-connection",
     "allow-list-providers",
+    "allow-list-event-types",
     "allow-get-connection-draft",
     "allow-test-draft-connection",
     "allow-list-draft-scopes",

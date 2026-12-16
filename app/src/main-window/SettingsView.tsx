@@ -1,4 +1,4 @@
-import { useEffect, type MouseEvent } from "react";
+import { useEffect, useRef } from "react";
 import { Connections } from "../pane/Connections";
 import { ThemeSetting } from "../pane/ThemeSetting";
 import type { ConnectionStatus } from "../api";
@@ -10,51 +10,33 @@ interface Props {
   initialEditId?: string;
 }
 
-const LINKS = ["general", "connections"] as const;
-
-function scrollToSection(name: string) {
-  document.getElementById(`settings-${name}`)?.scrollIntoView({ behavior: "smooth" });
-}
-
 export function SettingsView({
   connections,
   secretsNative,
   startWizard,
   initialEditId,
 }: Props) {
+  const connectionsRef = useRef<HTMLElement>(null);
   const deepLinked = Boolean(startWizard || initialEditId);
   useEffect(() => {
-    if (deepLinked) scrollToSection("connections");
+    if (deepLinked) connectionsRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [deepLinked]);
-
-  const go = (name: string) => (e: MouseEvent) => {
-    e.preventDefault();
-    scrollToSection(name);
-  };
 
   return (
     <div className="settings-view">
-      <nav className="settings-nav" aria-label="Settings sections">
-        {LINKS.map((l) => (
-          <a key={l} href={`#settings-${l}`} onClick={go(l)}>
-            {l}
-          </a>
-        ))}
-      </nav>
-      <div className="settings-main">
-        <section id="settings-general" className="settings-section">
-          <h2 className="section-label">general</h2>
-          <ThemeSetting />
-        </section>
-        <section id="settings-connections" className="settings-section">
-          <Connections
-            connections={connections}
-            secretsNative={secretsNative}
-            startWizard={startWizard}
-            initialEditId={initialEditId}
-          />
-        </section>
-      </div>
+      <h1 className="page-head">general</h1>
+      <section className="settings-box">
+        <h2 className="sub-head">theme</h2>
+        <ThemeSetting />
+      </section>
+      <section ref={connectionsRef} className="settings-box">
+        <Connections
+          connections={connections}
+          secretsNative={secretsNative}
+          startWizard={startWizard}
+          initialEditId={initialEditId}
+        />
+      </section>
     </div>
   );
 }

@@ -438,6 +438,7 @@ pub fn run() {
             commands::toast_resize,
             commands::hide_pane,
             commands::list_providers,
+            commands::list_event_types,
             commands::get_connection_draft,
             commands::test_draft_connection,
             commands::list_draft_scopes,

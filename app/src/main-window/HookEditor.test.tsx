@@ -18,6 +18,7 @@ function setup(
     saveError?: string;
     preview?: (hook: HookConfig) => HookMatchPreview | Promise<HookMatchPreview>;
     seen?: Array<{ value: string; count: number }>;
+    types?: string[];
   } = {},
 ) {
   const calls: Array<{ cmd: string; args: unknown }> = [];
@@ -28,6 +29,7 @@ function setup(
       return opts.preview ? opts.preview(hook) : { matches: [], scanned: 0, truncated: false };
     }
     if (cmd === "distinct_values") return opts.seen ?? [];
+    if (cmd === "list_event_types") return opts.types ?? [];
     if (cmd === "get_hook_toml") return '[[hooks]]\nname = "notify"\n';
     if ((cmd === "save_hook" || cmd === "save_hook_toml") && opts.saveError)
       throw opts.saveError;
@@ -100,7 +102,7 @@ describe("HookEditor", () => {
   it("loads TOML for an existing hook and saves it with the original name", async () => {
     const user = userEvent.setup();
     const { calls, onSaved } = setup(existing);
-    await user.click(screen.getByRole("button", { name: "View as TOML" }));
+    await user.click(screen.getByRole("radio", { name: "toml" }));
     const box = (await screen.findByLabelText("Hook TOML")) as HTMLTextAreaElement;
     await waitFor(() => expect(box.value).toContain('name = "notify"'));
     expect(calls.find((c) => c.cmd === "get_hook_toml")?.args).toEqual({ name: "notify" });
@@ -117,22 +119,35 @@ describe("HookEditor", () => {
     const user = userEvent.setup();
     setup(null);
     await user.type(screen.getByLabelText("Name"), "build");
-    await user.click(screen.getByRole("button", { name: "View as TOML" }));
+    await user.click(screen.getByRole("radio", { name: "toml" }));
     const box = (await screen.findByLabelText("Hook TOML")) as HTMLTextAreaElement;
     expect(box.value).toBe(hookToToml({ ...NEW_HOOK, name: "build" }));
     expect(box.value).toBe('[[hooks]]\nname = "build"\non = []\n');
   });
 
+  it("marks the active view and ignores a click on it", async () => {
+    const user = userEvent.setup();
+    setup(existing);
+    const radio = (n: string) => screen.getByRole("radio", { name: n });
+    expect(radio("form").getAttribute("aria-checked")).toBe("true");
+    await user.click(radio("form"));
+    expect(screen.queryByLabelText("Hook TOML")).toBeNull();
+    await user.click(radio("toml"));
+    await screen.findByLabelText("Hook TOML");
+    expect(radio("toml").getAttribute("aria-checked")).toBe("true");
+    expect(radio("form").getAttribute("aria-checked")).toBe("false");
+  });
+
   it("warns before discarding TOML edits when going back to the form", async () => {
     const user = userEvent.setup();
     setup(existing);
-    await user.click(screen.getByRole("button", { name: "View as TOML" }));
+    await user.click(screen.getByRole("radio", { name: "toml" }));
     await user.type(await screen.findByLabelText("Hook TOML"), "x");
-    await user.click(screen.getByRole("button", { name: "View as TOML" }));
+    await user.click(screen.getByRole("radio", { name: "form" }));
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: "Keep editing" }));
     expect(screen.getByLabelText("Hook TOML")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "View as TOML" }));
+    await user.click(screen.getByRole("radio", { name: "form" }));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Discard" }));
     expect(screen.getByLabelText("Name")).toBeTruthy();
   });
@@ -222,10 +237,10 @@ describe("HookEditor", () => {
     const user = userEvent.setup();
     setup(existing);
     await user.type(screen.getByLabelText("Name"), "zzz");
-    await user.click(screen.getByRole("button", { name: "View as TOML" }));
+    await user.click(screen.getByRole("radio", { name: "toml" }));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Discard" }));
     await screen.findByLabelText("Hook TOML");
-    await user.click(screen.getByRole("button", { name: "View as TOML" }));
+    await user.click(screen.getByRole("radio", { name: "form" }));
     expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("notify");
   });
 
@@ -454,6 +469,106 @@ describe("HookEditor", () => {
         path: "type",
         limit: 20,
       });
+    });
+
+    it("caps the common chips at the top 10", async () => {
+      const seen = Array.from({ length: 15 }, (_, i) => ({ value: `t.${i}`, count: 20 - i }));
+      setup(existing, { seen });
+      await screen.findByRole("button", { name: "t.0 (20)" });
+      const group = screen.getByRole("group", { name: "Common event types" });
+      expect(within(group).getAllByRole("button", { name: /\(\d+\)$/ })).toHaveLength(10);
+      expect(within(group).queryByRole("button", { name: "t.10 (10)" })).toBeNull();
+    });
+
+    it("lists all types lazily, filters, adds a chip and disables chosen ones", async () => {
+      const user = userEvent.setup();
+      const { calls } = setup(existing, { types: ["pr.*", "pr.created", "run.failed"] });
+      expect(calls.some((c) => c.cmd === "list_event_types")).toBe(false);
+      await user.click(screen.getByRole("button", { name: "all types" }));
+      const item = await screen.findByRole("button", { name: "run.failed" });
+      expect(screen.getByRole("button", { name: "pr.*" })).toBeDisabled();
+      await user.type(screen.getByLabelText("Filter event types"), "run");
+      expect(screen.queryByRole("button", { name: "pr.created" })).toBeNull();
+      await user.click(item);
+      expect(screen.getByRole("button", { name: "Remove run.failed" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "run.failed" })).toBeDisabled();
+      expect(screen.getByLabelText("Filter event types")).toHaveFocus();
+      await user.keyboard("{Escape}");
+      expect(screen.queryByLabelText("Filter event types")).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByLabelText("Name")).toBeInTheDocument();
+      expect(calls.filter((c) => c.cmd === "list_event_types")).toHaveLength(1);
+    });
+
+    it("Escape in the picker closes only the picker on a clean editor", async () => {
+      const user = userEvent.setup();
+      const { onClose } = setup(existing, { types: ["run.failed"] });
+      await user.click(screen.getByRole("button", { name: "all types" }));
+      await screen.findByRole("button", { name: "run.failed" });
+      await user.keyboard("{Escape}");
+      expect(screen.queryByLabelText("Filter event types")).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+  });
+
+  describe("environment variables", () => {
+    const withEnv: HookConfig = { ...existing, env: { TOKEN: "s3cret" } };
+    const lastSaved = (calls: Array<{ cmd: string; args: unknown }>) =>
+      (calls.find((c) => c.cmd === "save_hook")?.args as { hook: HookConfig }).hook;
+
+    it("shows a new value while typing, then masks and locks it after blur", async () => {
+      const user = userEvent.setup();
+      const { calls } = setup(existing);
+      await user.click(screen.getByText("more"));
+      await user.click(screen.getByRole("button", { name: "Add env" }));
+      await user.type(screen.getByLabelText("Env name 1"), "KEY");
+      const value = screen.getByLabelText("Env value 1");
+      await user.type(value, "abc");
+      expect(value).toHaveValue("abc");
+      expect(value).not.toHaveAttribute("readonly");
+      await user.tab();
+      const locked = screen.getByLabelText("Env value 1");
+      expect(locked).toHaveValue("••••••••");
+      expect(locked).toHaveAttribute("readonly");
+      await user.click(screen.getByRole("button", { name: "save hook" }));
+      await waitFor(() => expect(calls.some((c) => c.cmd === "save_hook")).toBe(true));
+      expect(lastSaved(calls).env).toEqual({ KEY: "abc" });
+    });
+
+    it("starts loaded rows locked and masks the form preview only", async () => {
+      setup(withEnv);
+      expect(screen.getByLabelText("Env value 1")).toHaveValue("••••••••");
+      const pre = screen.getByLabelText("Writes to config.toml").querySelector("pre");
+      expect(pre?.textContent).toContain('"TOKEN" = "********"');
+      expect(pre?.textContent).not.toContain("s3cret");
+      expect(hookToToml(withEnv)).toContain('"TOKEN" = "s3cret"');
+    });
+
+    it("unlocks empty on edit, replaces on typing, and keeps the old value when left empty", async () => {
+      const user = userEvent.setup();
+      const { calls } = setup(withEnv);
+      await user.click(screen.getByText("more"));
+      await user.click(screen.getByRole("button", { name: "Edit value 1" }));
+      expect(screen.getByLabelText("Env value 1")).toHaveValue("");
+      await user.tab();
+      expect(screen.getByLabelText("Env value 1")).toHaveValue("••••••••");
+      await user.click(screen.getByRole("button", { name: "Edit value 1" }));
+      await user.type(screen.getByLabelText("Env value 1"), "new{Enter}");
+      expect(screen.getByLabelText("Env value 1")).toHaveAttribute("readonly");
+      await user.click(screen.getByRole("button", { name: "save hook" }));
+      await waitFor(() => expect(calls.some((c) => c.cmd === "save_hook")).toBe(true));
+      expect(lastSaved(calls).env).toEqual({ TOKEN: "new" });
+    });
+
+    it("keeps the old value when the replacement is left empty at save", async () => {
+      const user = userEvent.setup();
+      const { calls } = setup(withEnv);
+      await user.click(screen.getByText("more"));
+      await user.click(screen.getByRole("button", { name: "Edit value 1" }));
+      await user.click(screen.getByRole("button", { name: "save hook" }));
+      await waitFor(() => expect(calls.some((c) => c.cmd === "save_hook")).toBe(true));
+      expect(lastSaved(calls).env).toEqual({ TOKEN: "s3cret" });
     });
   });
 });

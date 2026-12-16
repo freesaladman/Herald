@@ -81,9 +81,18 @@ function runState(run: HookRunRecord, nullExitFails = false): RunState {
   return run.finishedUtc ? "ok" : "started";
 }
 
-function RunRow({ run, title }: { run: HookRunRecord; title: string }) {
+function RunRow({
+  run,
+  title,
+  nullExitFails,
+}: {
+  run: HookRunRecord;
+  title: string;
+  nullExitFails: boolean;
+}) {
   const [open, setOpen] = useState(false);
-  const state = runState(run);
+  const state = runState(run, nullExitFails);
+  const killed = state === "failed" && !run.error && run.exitCode === null;
   const glyph = state === "ok" ? "\u2713" : state === "failed" ? "\u2717" : "started";
   const dur = duration(run);
   return (
@@ -97,7 +106,12 @@ function RunRow({ run, title }: { run: HookRunRecord; title: string }) {
         <span className="run-when" title={localTime(run.startedUtc)}>
           {ago(run.startedUtc)}
         </span>
-        <span className={`run-glyph run-glyph-${state}`}>{glyph}</span>
+        <span
+          className={`run-glyph run-glyph-${state}`}
+          title={killed ? "killed by signal" : undefined}
+        >
+          {glyph}
+        </span>
         <span className="run-what">{`${run.hook} \u2190 ${title}`}</span>
         {dur && <span className="run-dur">{dur}</span>}
       </button>
@@ -119,10 +133,12 @@ function Runs({
   hook,
   configErrors,
   writes,
+  runHooks,
 }: {
   hook: string | null;
   configErrors: ConfigError[];
   writes: number;
+  runHooks: ReadonlySet<string>;
 }) {
   const [runs, setRuns] = useState<HookRunRecord[]>([]);
   const [more, setMore] = useState(false);
@@ -206,7 +222,12 @@ function Runs({
       )}
       {loaded && runs.length === 0 && <div className="muted">no runs</div>}
       {runs.map((r) => (
-        <RunRow key={r.id} run={r} title={titles[r.eventId] ?? r.eventId} />
+        <RunRow
+          key={r.id}
+          run={r}
+          title={titles[r.eventId] ?? r.eventId}
+          nullExitFails={runHooks.has(r.hook)}
+        />
       ))}
       {more && (
         <button
@@ -479,14 +500,13 @@ export function HooksView({
   };
 
   const list = hooks ?? [];
-  const on = list.filter((h) => h.enabled).length;
+  const runHooks = new Set(list.filter((h) => !h.action).map((h) => h.name));
 
   return (
     <div className="hooks-layout">
       <div className="hooks-view">
         <div className="hooks-head">
-          <h2 className="hooks-title">{`# hooks [${list.length}]`}</h2>
-          <span className="muted hooks-summary">{`${on} on \u00B7 ${list.length - on} off`}</span>
+          <h2 className="page-head">hooks</h2>
           <div className="detail-actions">
             <button
               type="button"
@@ -637,7 +657,7 @@ export function HooksView({
                   )}
                   {test.result && (
                     <div className="detail-result" aria-label="Run result">
-                      <RunLine run={test.result} />
+                      <RunLine run={test.result} nullExitFails={!h.action} />
                     </div>
                   )}
                 </div>
@@ -658,7 +678,12 @@ export function HooksView({
       </div>
       <aside className="hooks-runs" aria-label="Hook runs">
         <h3 className="hooks-runs-title">{selected ? `RUNS \u00B7 ${selected}` : "RUNS"}</h3>
-        <Runs hook={selected} configErrors={configErrors} writes={writes} />
+        <Runs
+          hook={selected}
+          configErrors={configErrors}
+          writes={writes}
+          runHooks={runHooks}
+        />
       </aside>
     </div>
   );

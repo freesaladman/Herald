@@ -608,6 +608,24 @@ pub fn list_providers() -> Vec<ProviderDescriptor> {
     build_registry().descriptors()
 }
 
+/// Sorted, deduplicated event types: core's own plus every provider source's.
+fn all_event_types(registry: &ProviderRegistry) -> Vec<String> {
+    let mut types: Vec<String> = event_types::CORE.iter().map(|t| t.to_string()).collect();
+    for factory in registry.all() {
+        for source in factory.sources() {
+            types.extend(source.event_types.iter().map(|t| t.to_string()));
+        }
+    }
+    types.sort();
+    types.dedup();
+    types
+}
+
+#[tauri::command]
+pub fn list_event_types() -> Vec<String> {
+    all_event_types(&build_registry())
+}
+
 #[tauri::command]
 pub fn get_connection_draft(
     engine_h: State<'_, EngineHandle>,
@@ -739,6 +757,17 @@ pub fn hide_pane(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_event_types_is_sorted_unique_and_includes_core_and_providers() {
+        let types = all_event_types(&build_registry());
+        let mut expected = types.clone();
+        expected.sort();
+        expected.dedup();
+        assert_eq!(types, expected);
+        assert!(types.iter().any(|t| t == event_types::TIMER_FIRED));
+        assert!(types.iter().any(|t| t == event_types::PR_CREATED));
+    }
     use chrono::TimeZone;
     use herald_core::event::{ConnectionRef, IssueRef, LocalPaths, PrRef, PrRole, RepoRef, RunRef};
     use herald_core::secrets::MemorySecretStore;

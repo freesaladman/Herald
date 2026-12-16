@@ -96,6 +96,7 @@ describe("command wrappers", () => {
       { heightLogical: 80 },
     ],
     ["hidePane", () => api.hidePane(), "hide_pane", undefined],
+    ["listEventTypes", () => api.listEventTypes(), "list_event_types", undefined],
   ])("%s invokes the right command and args", async (_n, run, cmd, args) => {
     const calls = record();
     await run();

@@ -1195,7 +1195,8 @@ body[data-route="main"] #root {
 .main-window .hooks-layout {
   display: flex;
   gap: 16px;
-  align-items: flex-start;
+  align-items: stretch;
+  flex: 1;
   min-height: 0;
 }
 
@@ -1205,24 +1206,21 @@ body[data-route="main"] #root {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  overflow: auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .main-window .hooks-head {
   display: flex;
-  align-items: baseline;
-  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 12px;
   flex-wrap: wrap;
 }
 
-.main-window .hooks-title {
-  margin: 0;
-  font-size: inherit;
-  color: var(--strong);
-}
-
-.main-window .hooks-summary {
-  flex: 1;
+.main-window .hooks-head .detail-actions {
+  gap: 12px;
 }
 
 .main-window .hooks-banner {
@@ -1326,7 +1324,8 @@ body[data-route="main"] #root {
   background: var(--panel);
   border: 1px solid var(--border-2);
   border-radius: 6px;
-  overflow: auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .main-window .hooks-runs-title {
@@ -1388,8 +1387,8 @@ body[data-route="main"] #root {
 .main-window .hook-editor {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px;
+  gap: 20px;
+  padding: 20px;
   border: 1px solid var(--accent);
   border-radius: 3px;
   background: var(--panel);
@@ -1398,7 +1397,7 @@ body[data-route="main"] #root {
 .main-window .editor-cols {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 360px;
-  gap: 12px;
+  gap: 20px;
   align-items: start;
 }
 
@@ -1411,9 +1410,9 @@ body[data-route="main"] #root {
 .main-window .editor-side {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 20px;
   min-width: 0;
-  padding: 6px 8px;
+  padding: 20px;
   background: var(--panel-detail, var(--panel));
   border: 1px solid var(--border);
   border-radius: 3px;
@@ -1452,16 +1451,52 @@ body[data-route="main"] #root {
   font: inherit;
 }
 
+.main-window .type-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border-2, var(--border));
+  border-radius: 3px;
+  background: var(--elev);
+}
+
+.main-window .type-picker-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.main-window .type-picker-list button {
+  text-align: left;
+  padding: 3px 6px;
+  background: none;
+  border: 0;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.main-window .type-picker-list button:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.main-window .type-picker-list button:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
 .main-window .editor-form {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 20px;
 }
 
 .main-window .editor-row-grid {
   display: grid;
   grid-template-columns: 96px minmax(0, 1fr);
-  gap: 8px;
+  gap: 8px 12px;
   align-items: start;
 }
 
@@ -1472,10 +1507,61 @@ body[data-route="main"] #root {
 
 .main-window .editor-section {
   border-top: 1px solid var(--border);
-  padding-top: 6px;
+  padding-top: 20px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
+}
+
+.main-window .editor-side .editor-section {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.main-window .editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.main-window .view-switch {
+  display: inline-flex;
+  border: 1px solid var(--border-2, var(--border));
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.main-window .view-switch button {
+  display: flex;
+  align-items: center;
+  padding: 4px 8px;
+  background: none;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.main-window .view-switch button + button {
+  border-left: 1px solid var(--border-2, var(--border));
+}
+
+.main-window .view-switch button:hover:not(:disabled) {
+  color: var(--strong);
+}
+
+.main-window .view-switch button:focus-visible {
+  outline: 2px solid var(--strong);
+  outline-offset: -4px;
+}
+
+.main-window .view-switch button[aria-checked="true"]:focus-visible {
+  outline-color: var(--on-accent);
+}
+
+.main-window .view-switch button[aria-checked="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 .main-window .editor-heading {
@@ -1531,15 +1617,30 @@ body[data-route="main"] #root {
 .main-window .editor-label {
   color: var(--muted);
   margin-top: 4px;
+  margin-bottom: 2px;
 }
 
 .main-window .editor-row {
   display: flex;
-  gap: 6px;
-  margin-bottom: 2px;
+  gap: 8px;
+  margin-bottom: 8px;
 }
 
 .main-window .editor-row input {
+  flex: 1;
+}
+
+.main-window .editor-hint {
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.main-window .editor-env-head {
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.main-window .editor-env-head span {
   flex: 1;
 }
 
@@ -1557,7 +1658,7 @@ body[data-route="main"] #root {
 .main-window .editor-advanced {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
 }
 
 .main-window .editor-toml {
@@ -1573,25 +1674,46 @@ body[data-route="main"] #root {
   white-space: pre-wrap;
 }
 
-/* Settings view: left nav + main column */
+/* Settings view: one scrolling page of bordered sections */
+.page-head {
+  margin: 0;
+  font-size: inherit;
+  font-weight: 700;
+  color: var(--strong);
+}
+
+.page-head::before {
+  content: "# ";
+  color: var(--muted);
+}
+
+.sub-head {
+  margin: 0 0 8px;
+  font-size: inherit;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.sub-head::before {
+  content: "## ";
+}
+
 .settings-view {
   display: flex;
   flex: 1;
-  gap: 16px;
-  min-height: 0;
-}
-
-.settings-nav {
-  display: flex;
-  flex: none;
   flex-direction: column;
-  gap: 4px;
+  gap: 20px;
+  min-height: 0;
+  max-width: 1080px;
   padding: 8px 12px;
+  overflow-y: auto;
 }
 
-.settings-main {
-  flex: 1;
-  max-width: 1080px;
+.settings-box {
+  flex: none;
+  padding: 16px;
+  border: 1px solid var(--border-2);
+  border-radius: 4px;
 }
 
 /* Settings > connections (main window only) */
@@ -1599,6 +1721,10 @@ body[data-route="main"] .conn-heading {
   margin: 0;
   font-size: inherit;
   font-weight: 400;
+}
+
+body[data-route="main"] .conn-heading::before {
+  content: "## ";
 }
 
 body[data-route="main"] .conn-list {

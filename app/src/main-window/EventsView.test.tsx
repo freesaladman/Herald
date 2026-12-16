@@ -12,7 +12,7 @@ import {
   type SubjectGroup,
   type UiState,
 } from "../api";
-import { EventsView } from "./EventsView";
+import { EventsView, gridTemplate } from "./EventsView";
 
 function ev(id: string, seq: number, over: Partial<Event> = {}): Event {
   return {
@@ -156,8 +156,8 @@ describe("EventsView", () => {
     await waitFor(() =>
       expect(calls.subjects[calls.subjects.length - 1]?.query.afterUtc).toBeTruthy(),
     );
-    await userEvent.click(seg("range..."));
-    expect(seg("range...").getAttribute("aria-pressed")).toBe("true");
+    await userEvent.click(seg("range"));
+    expect(seg("range").getAttribute("aria-pressed")).toBe("true");
     expect(seg("7d").getAttribute("aria-pressed")).toBe("false");
     expect(screen.getByLabelText("After date")).toBeTruthy();
     expect(screen.getByLabelText("Before date")).toBeTruthy();
@@ -430,5 +430,16 @@ describe("EventsView", () => {
     clearMocks();
     setup({}, () => [], true);
     expect((await screen.findByRole("alert")).textContent).toContain("boom");
+  });
+});
+
+describe("gridTemplate", () => {
+  it.each([
+    [0, 6],
+    [3, 9],
+  ])("has no repeat() and %i provider columns gives %i tracks", (n, tracks) => {
+    const tpl = gridTemplate(n);
+    expect(tpl).not.toContain("repeat(");
+    expect(tpl.split(/\s(?![^()]*\))/)).toHaveLength(tracks);
   });
 });

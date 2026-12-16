@@ -202,6 +202,12 @@ interface Props {
   onSelectEvent?: (event: Event | null) => void;
 }
 
+// No `repeat()`: repeat(0, ...) is invalid CSS and the browser drops the declaration.
+export function gridTemplate(providerColumns: number): string {
+  const extra = Array.from({ length: providerColumns }, () => "minmax(0, 1fr)");
+  return ["16px", "36px", "minmax(0, 2fr)", ...extra, "minmax(0, 1fr)", "minmax(0, 1fr)", "72px"].join(" ");
+}
+
 export function EventsView({ initialConnection, onSelectEvent }: Props) {
   const [connections, setConnections] = useState<ConnectionStatus[]>([]);
   // Chip, rail and date state lives in a hidden token string (see query.ts); the filter box is separate plain text.
@@ -496,7 +502,7 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
   };
 
   const gridStyle = {
-    gridTemplateColumns: `16px 36px minmax(0, 2fr) repeat(${columns.length}, minmax(0, 1fr)) minmax(0, 1fr) minmax(0, 1fr) 72px`,
+    gridTemplateColumns: gridTemplate(columns.length),
   };
   const afterValue = tokenValue(applied, "after");
   const hasBefore = hasToken(applied, "before");
@@ -611,7 +617,7 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
               aria-pressed={showRange}
               onClick={() => setRangeOpen(true)}
             >
-              range...
+              range
             </button>
           </div>
           {showRange && (

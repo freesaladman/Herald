@@ -77,7 +77,7 @@ Tray menu: Open Herald (the main window), Open (the pane), Snooze (30 min, 1 hou
 Herald has two surfaces.
 
 - **Pane** (tray "Open"): the inbox of unviewed records. Mark records viewed, see banners (no connections, a connection that needs credentials, a disabled source, a config error), the update footer, and a single **app** button that opens the main window (events). Banners deep-link into settings for that connection (or the add-connection wizard).
-- **Main window** (tray "Open Herald", or the pane's **app** button): three views, `events | hooks | settings`. Settings has `# general` (the theme toggle) and `# connections` (the connections list and the add-connection wizard, where you add, edit, store credentials for and test connections). A health strip at the top right shows a dot per connection by auth state; click one to open that connection in settings.
+- **Main window** (tray "Open Herald", or the pane's **app** button): three views, `events | hooks | settings`. Settings is one page under `# general`: `## theme` (the theme toggle) and `## connections` (the connections list and the add-connection wizard, where you add, edit, store credentials for and test connections). A health strip at the top right shows a dot per connection by auth state; click one to open that connection in settings.
 
 ### Events
 
@@ -93,7 +93,7 @@ The **Filter** box is a case-insensitive substring match over titles, subtitles,
 
 #### Event detail
 
-Selecting an event shows two columns: type, from and activity with the actions (mark viewed for the group, open) and a clickable title that opens the record, and the latest event in this group. Below are collapsible sections, remembered between sessions.
+Selecting an event shows two columns: type, from and activity with the mark-viewed action for the group and a clickable title that opens the record, and the latest event in this group. Below are collapsible sections, remembered between sessions.
 
 - **Hook runs** lists the hook runs this event triggered.
 - **Dry run** lists which hooks would match this event and the argv each would run, with placeholders resolved, or the safety-guard error if the hook would be refused for this event. It never executes anything.
@@ -102,9 +102,9 @@ Selecting an event shows two columns: type, from and activity with the actions (
 
 ### Hooks
 
-`# hooks [N]` with an on/off summary, **+ add hook** and **open config** (opens `config.toml` in the system editor). Each hook is a card with an `enable`/`disable` link (writes `enabled = false` to the config) and its last run: `✓`, `✗ failed`, `started`, `never ran` or `disabled`. **test** runs the hook on its latest matching event from the last 7 days, as a test copy, after showing the exact argv. The RUNS column lists run history, filtered by the selected hook; expand a run to see its stderr.
+`# hooks` with **+ add hook** and **open config** (opens `config.toml` in the system editor). Each hook is a card with an `enable`/`disable` link (writes `enabled = false` to the config) and its last run: `✓`, `✗ failed`, `started`, `never ran` or `disabled`. **test** runs the hook on its latest matching event from the last 7 days, as a test copy, after showing the exact argv. The RUNS column lists run history, filtered by the selected hook; expand a run to see its stderr. A command hook run that ends with no exit code (killed by a signal) shows as failed.
 
-The hook editor has WHEN (event-type chips, a comma-separated input, brace globs such as `pr.{created,published}`, and suggestions from the most common stored event types), ONLY IF, DO and more. Save needs a name, an event type, and a command or an open link. The right column shows "would have fired today", a preview of the last 24 hours against stored events that never runs anything, and a "writes to config.toml" preview. The TOML view is still available. A save validates the whole config before anything is written, including the placeholder rules (a literal program, no placeholder in env entries that shells execute), and comments elsewhere in the file are kept. The rest of the [hook safety](#hook-safety) guard (shell and wrapper placement, the value allowlist) depends on the event, so it is enforced when the hook runs, not on save; use Dry run in the event detail to see whether it would refuse a hook for a given event.
+The hook editor has WHEN (event-type chips, a comma-separated input, brace globs such as `pr.{created,published}`, the ten most common stored event types, and an **all types** list of every type Herald can emit), ONLY IF, DO and more. Save needs a name, an event type, and a command or an open link. The right column shows "would have fired today", a preview of the last 24 hours against stored events that never runs anything, and a "writes to config.toml" preview. A form/code switch at the top right swaps the form for the raw TOML. Environment values are masked once entered (and in the preview); **edit** replaces a value without showing the old one. A save validates the whole config before anything is written, including the placeholder rules (a literal program, no placeholder in env entries that shells execute), and comments elsewhere in the file are kept. The rest of the [hook safety](#hook-safety) guard (shell and wrapper placement, the value allowlist) depends on the event, so it is enforced when the hook runs, not on save; use Dry run in the event detail to see whether it would refuse a hook for a given event.
 
 ## First run
 

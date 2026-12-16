@@ -388,7 +388,9 @@ export function Connections({
     );
     return (
       <>
-        <h1 className="page-head">{heading}</h1>
+        <div className="section-head">
+          <h1 className="page-head">{heading}</h1>
+        </div>
         <section className="settings-box">{editor}</section>
       </>
     );
@@ -443,9 +445,8 @@ export function Connections({
   );
   return (
     <>
-      <div className="row">
+      <div className="section-head">
         <h1 className="page-head">{heading}</h1>
-        <span style={{ flex: 1 }} />
         {addButton}
       </div>
       <section className="settings-box">{list}</section>

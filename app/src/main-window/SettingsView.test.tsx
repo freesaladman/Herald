@@ -40,7 +40,7 @@ describe("SettingsView", () => {
     expect(screen.getByRole("heading", { level: 1, name: "personalization" })).toBeTruthy();
     expect(screen.getByRole("heading", { level: 1, name: /connections\s*\[1\]/ })).toBeTruthy();
     expect(screen.queryAllByRole("heading", { level: 2 })).toHaveLength(0);
-    expect(screen.getByRole("group", { name: "Theme" })).toBeTruthy();
+    expect(screen.getByRole("radiogroup", { name: "Theme" })).toBeTruthy();
     expect(screen.queryByText("theme")).toBeNull();
     expect(screen.getByLabelText("Add connection")).toBeTruthy();
     expect(screen.queryByRole("navigation")).toBeNull();

@@ -25,7 +25,9 @@ export function SettingsView({
   return (
     <div className="settings-view">
       <div className="settings-section">
-        <h1 className="page-head">personalization</h1>
+        <div className="section-head">
+          <h1 className="page-head">personalization</h1>
+        </div>
         <section className="settings-box">
           <ThemeSetting />
         </section>

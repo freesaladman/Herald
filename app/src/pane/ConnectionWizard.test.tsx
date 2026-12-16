@@ -341,19 +341,12 @@ describe("ConnectionWizard details step", () => {
 });
 
 describe("Connections navigation", () => {
-  it("shows the view Back button only while no wizard or confirm is open", async () => {
+  it("shows Back only inside the wizard, not for the list or confirm dialog", async () => {
     setup(() => undefined, [existing]);
     cleanup();
-    const onBack = vi.fn();
-    render(
-      <Connections
-        connections={[existing]}
-        secretsNative={true}
-        onBack={onBack}
-      />,
-    );
+    render(<Connections connections={[existing]} secretsNative={true} />);
     const back = () => screen.queryAllByRole("button", { name: "Back" });
-    expect(back()).toHaveLength(1);
+    expect(back()).toHaveLength(0);
 
     await click("Remove");
     expect(back()).toHaveLength(0);
@@ -362,7 +355,6 @@ describe("Connections navigation", () => {
         name: "Cancel",
       }),
     );
-    expect(back()).toHaveLength(1);
 
     await click("Add connection");
     await userEvent.click(
@@ -370,7 +362,6 @@ describe("Connections navigation", () => {
     );
     expect(back()).toHaveLength(1);
     await click("Back");
-    expect(onBack).not.toHaveBeenCalled();
     expect(
       await screen.findByRole("button", { name: "Azure DevOps" }),
     ).toBeTruthy();

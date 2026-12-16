@@ -938,8 +938,20 @@ body[data-route="main"] #root {
   background: var(--hover);
 }
 
+.main-window .events-group-open,
+.main-window .events-group-open:hover {
+  background: var(--panel-detail);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
 .main-window .events-children {
   background: var(--panel-detail);
+  box-shadow: inset 2px 0 0 var(--border-3);
+}
+
+/* Indent children; fr tracks absorb it, so type and actor drift only a few px. */
+.main-window .events-child {
+  padding-left: 28px;
 }
 
 .main-window .events-selected,
@@ -1205,7 +1217,7 @@ body[data-route="main"] #root {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
   min-height: 0;
   overflow-y: auto;
 }
@@ -1232,8 +1244,8 @@ body[data-route="main"] #root {
 .main-window .hook-card {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 8px 10px;
+  gap: 8px;
+  padding: 14px 16px;
   background: var(--panel);
   border: 1px solid var(--border-2);
   border-radius: 6px;
@@ -1296,7 +1308,8 @@ body[data-route="main"] #root {
 
 .main-window .hook-links {
   display: flex;
-  gap: 10px;
+  gap: 14px;
+  margin-top: 2px;
 }
 
 .main-window .hook-link {
@@ -1320,7 +1333,7 @@ body[data-route="main"] #root {
 .main-window .hooks-runs {
   flex: 0 0 380px;
   max-width: 40%;
-  padding: 8px 10px;
+  padding: 0 10px 8px;
   background: var(--panel);
   border: 1px solid var(--border-2);
   border-radius: 6px;
@@ -1329,9 +1342,15 @@ body[data-route="main"] #root {
 }
 
 .main-window .hooks-runs-title {
-  margin: 0 0 6px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0 -10px 6px;
+  padding: 8px 10px 6px;
   font-size: inherit;
   color: var(--muted);
+  background: var(--panel);
+  border-bottom: 1px solid var(--border-2);
 }
 
 .main-window .run-row {
@@ -1385,6 +1404,7 @@ body[data-route="main"] #root {
 }
 
 .main-window .hook-editor {
+  max-width: 1100px;
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -1658,7 +1678,32 @@ body[data-route="main"] #root {
 .main-window .editor-advanced {
   display: flex;
   flex-direction: column;
+  gap: 18px;
+}
+
+.main-window .editor-sub {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border-2);
+}
+
+.main-window .editor-sub > .editor-row,
+.main-window .editor-sub > .editor-row-grid {
+  margin-bottom: 0;
+}
+
+.main-window .editor-sub > .editor-row-grid:first-child {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.main-window .editor-sub-label {
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
 }
 
 .main-window .editor-toml {
@@ -1687,17 +1732,6 @@ body[data-route="main"] #root {
   color: var(--muted);
 }
 
-.sub-head {
-  margin: 0 0 8px;
-  font-size: inherit;
-  font-weight: 400;
-  color: var(--muted);
-}
-
-.sub-head::before {
-  content: "## ";
-}
-
 .settings-view {
   display: flex;
   flex: 1;
@@ -1709,6 +1743,17 @@ body[data-route="main"] #root {
   overflow-y: auto;
 }
 
+.settings-section {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-section > .row {
+  align-items: center;
+}
+
 .settings-box {
   flex: none;
   padding: 16px;
@@ -1717,16 +1762,6 @@ body[data-route="main"] #root {
 }
 
 /* Settings > connections (main window only) */
-body[data-route="main"] .conn-heading {
-  margin: 0;
-  font-size: inherit;
-  font-weight: 400;
-}
-
-body[data-route="main"] .conn-heading::before {
-  content: "## ";
-}
-
 body[data-route="main"] .conn-list {
   display: flex;
   flex-direction: column;

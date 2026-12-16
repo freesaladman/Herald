@@ -77,7 +77,7 @@ Tray menu: Open Herald (the main window), Open (the pane), Snooze (30 min, 1 hou
 Herald has two surfaces.
 
 - **Pane** (tray "Open"): the inbox of unviewed records. Mark records viewed, see banners (no connections, a connection that needs credentials, a disabled source, a config error), the update footer, and a single **app** button that opens the main window (events). Banners deep-link into settings for that connection (or the add-connection wizard).
-- **Main window** (tray "Open Herald", or the pane's **app** button): three views, `events | hooks | settings`. Settings is one page under `# general`: `## theme` (the theme toggle) and `## connections` (the connections list and the add-connection wizard, where you add, edit, store credentials for and test connections). A health strip at the top right shows a dot per connection by auth state; click one to open that connection in settings.
+- **Main window** (tray "Open Herald", or the pane's **app** button): three views, `events | hooks | settings`. Settings is one page with `# personalization` (the theme toggle) and `# connections` (the connections list and the add-connection wizard, where you add, edit, store credentials for and test connections). A health strip at the top right shows a dot per connection by auth state; click one to open that connection in settings.
 
 ### Events
 

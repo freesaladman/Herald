@@ -268,6 +268,18 @@ describe("EventsView", () => {
     expect(within(mount).getAllByText("Title 1a").length).toBeGreaterThan(0);
   });
 
+  it("marks the expanded group row and does not flash a loading line", async () => {
+    setup();
+    const row = await screen.findByRole("button", { name: /Title 1/ });
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    expect(row.className).not.toContain("events-group-open");
+    await userEvent.click(row);
+    expect(screen.queryByText("loading")).toBeNull();
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    expect(row.className).toContain("events-group-open");
+    await screen.findByText("Title 1a");
+  });
+
   it("pages a group's events with the cursor of the last loaded event", async () => {
     const full = Array.from({ length: 50 }, (_, i) =>
       ev(`e${i}`, 100 - i, { occurredUtc: `2026-12-01T10:00:${String(59 - i).padStart(2, "0")}Z` }),

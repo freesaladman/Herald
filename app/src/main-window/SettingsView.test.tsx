@@ -34,12 +34,14 @@ function view(props: { startWizard?: boolean; initialEditId?: string } = {}) {
 }
 
 describe("SettingsView", () => {
-  it("renders a page header with theme and connections subheaders", () => {
+  it("renders a header per section above its box", () => {
     view();
-    expect(screen.getByRole("heading", { level: 1, name: "general" })).toBeTruthy();
-    expect(screen.getByRole("heading", { level: 2, name: "theme" })).toBeTruthy();
-    expect(screen.getByRole("heading", { level: 2, name: /connections/ })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "general" })).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "personalization" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: /connections\s*\[1\]/ })).toBeTruthy();
+    expect(screen.queryAllByRole("heading", { level: 2 })).toHaveLength(0);
     expect(screen.getByRole("group", { name: "Theme" })).toBeTruthy();
+    expect(screen.queryByText("theme")).toBeNull();
     expect(screen.getByLabelText("Add connection")).toBeTruthy();
     expect(screen.queryByRole("navigation")).toBeNull();
     expect(scrollIntoView).not.toHaveBeenCalled();

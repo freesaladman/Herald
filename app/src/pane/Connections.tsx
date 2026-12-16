@@ -284,7 +284,6 @@ function ConnectionCard({
 interface Props {
   connections: ConnectionStatus[];
   secretsNative: boolean;
-  onBack?: () => void;
   startWizard?: boolean;
   initialEditId?: string;
 }
@@ -292,7 +291,6 @@ interface Props {
 export function Connections({
   connections,
   secretsNative,
-  onBack,
   startWizard = false,
   initialEditId,
 }: Props) {
@@ -342,8 +340,24 @@ export function Connections({
     }
   };
 
+  const addButton = (
+    <button
+      type="button"
+      className="btn-outline"
+      aria-label="Add connection"
+      onClick={() => setWizard({ editId: null })}
+    >
+      + add connection
+    </button>
+  );
+  const heading = (
+    <>
+      connections <span className="faint">[{shown.length}]</span>
+    </>
+  );
+
   if (wizard) {
-    return (
+    const editor = (
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
         <SubHeader
           backLabel="Back to connections"
@@ -372,30 +386,17 @@ export function Connections({
         />
       </div>
     );
+    return (
+      <>
+        <h1 className="page-head">{heading}</h1>
+        <section className="settings-box">{editor}</section>
+      </>
+    );
   }
 
-  return (
+  const list = (
     <div className="settings">
       <div className="settings-scroll">
-        {onBack && !removing && (
-          <SubHeader backLabel="Back" onBack={onBack}>
-            <strong>configuration</strong>
-          </SubHeader>
-        )}
-        <div className="row">
-          <h2 className="section-label conn-heading">
-            connections <span className="faint">[{shown.length}]</span>
-          </h2>
-          <span style={{ flex: 1 }} />
-          <button
-            type="button"
-            className="btn-outline"
-            aria-label="Add connection"
-            onClick={() => setWizard({ editId: null })}
-          >
-            + add connection
-          </button>
-        </div>
         {error && (
           <div role="alert" className="sev-text-critical" style={section}>
             {error}
@@ -439,5 +440,15 @@ export function Connections({
         />
       )}
     </div>
+  );
+  return (
+    <>
+      <div className="row">
+        <h1 className="page-head">{heading}</h1>
+        <span style={{ flex: 1 }} />
+        {addButton}
+      </div>
+      <section className="settings-box">{list}</section>
+    </>
   );
 }

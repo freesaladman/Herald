@@ -34,6 +34,7 @@ import { hasToken, parseQuery, setToken, toggleToken } from "./query";
 const GROUP_PAGE = 50;
 const EVENT_PAGE = 50;
 const DEBOUNCE_MS = 300;
+const LOADING_DELAY_MS = 200;
 const RAIL_KEY = "herald.main.railWidth";
 const DETAIL_KEY = "herald.main.detailHeight";
 const RAIL_MIN = 140;
@@ -188,6 +189,16 @@ function Separator({ label, orientation, value, min, max, onResize, leading }: S
       }}
     />
   );
+}
+
+// Fast loads never flash the line, which would pop in and shift the rows below it.
+function DelayedLoading() {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setShown(true), LOADING_DELAY_MS);
+    return () => clearTimeout(t);
+  }, []);
+  return shown ? <div className="muted">loading</div> : null;
 }
 
 interface Expanded {
@@ -722,7 +733,7 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
               <div key={g.subjectKey} className="events-group">
                 <button
                   type="button"
-                  className="events-grid events-group-row"
+                  className={open ? "events-grid events-group-row events-group-open" : "events-grid events-group-row"}
                   style={gridStyle}
                   aria-expanded={!!open}
                   onClick={() => toggleGroup(g.subjectKey)}
@@ -757,7 +768,7 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
                         <EventCells event={ev} when={ev.occurredUtc} columns={columns} last={null} />
                       </button>
                     ))}
-                    {open.loading && <div className="muted">loading</div>}
+                    {open.loading && <DelayedLoading />}
                     {open.error && (
                       <div className="events-error" role="alert">
                         {open.error}

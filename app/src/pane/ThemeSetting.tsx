@@ -6,8 +6,6 @@ export function ThemeSetting() {
   const [pref, setPref] = useThemePreference();
   return (
     <div className="row">
-      <span className="section-label">theme</span>
-      <span style={{ flex: 1 }} />
       <div className="seg" role="group" aria-label="Theme">
         {options.map((o) => (
           <button

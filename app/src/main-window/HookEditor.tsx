@@ -728,6 +728,7 @@ export function HookEditor({
                 }}
               >
                 all types
+                <span aria-hidden="true">{typesOpen ? " ▾" : " ▸"}</span>
               </button>
             </div>
             {typesOpen && (
@@ -872,8 +873,9 @@ export function HookEditor({
             onToggle={(e) => setMoreOpen(e.currentTarget.open)}
           >
             <summary>more</summary>
+            <div className="editor-sub">
             <div className="editor-row-grid">
-              <label htmlFor={id("cwd")} className="editor-key">
+              <label htmlFor={id("cwd")} className="editor-key editor-sub-label">
                 Working directory
               </label>
               <input
@@ -882,8 +884,10 @@ export function HookEditor({
                 onChange={(e) => set("cwd", e.target.value)}
               />
             </div>
+            </div>
 
-            <div className="editor-label">Environment</div>
+            <div className="editor-sub">
+            <div className="editor-label editor-sub-label">Environment</div>
             <div className="editor-hint">Passed to the command's environment.</div>
             {form.env.length > 0 && (
               <div className="editor-row editor-env-head" aria-hidden="true">
@@ -956,7 +960,10 @@ export function HookEditor({
             >
               Add env
             </button>
+            </div>
 
+            <div className="editor-sub">
+            <div className="editor-label editor-sub-label">Flags</div>
             <Check label="Enabled" checked={form.enabled} onChange={(v) => set("enabled", v)} />
             <Check label="Catch up" checked={form.catch_up} onChange={(v) => set("catch_up", v)} />
             <Check
@@ -970,6 +977,10 @@ export function HookEditor({
               onChange={(v) => set("include_test", v)}
             />
             <Check label="Detached" checked={form.detached} onChange={(v) => set("detached", v)} />
+            </div>
+
+            <div className="editor-sub">
+            <div className="editor-label editor-sub-label">Limits</div>
             <div className="editor-row-grid">
               <label htmlFor={id("timeout")} className="editor-key">
                 Timeout (seconds)
@@ -1004,6 +1015,7 @@ export function HookEditor({
                 Enter a whole number of seconds, 0 or more.
               </div>
             )}
+            </div>
           </details>
         </div>
         <aside className="editor-side">

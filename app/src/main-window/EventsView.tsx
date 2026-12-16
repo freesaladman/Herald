@@ -5,12 +5,14 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
   type PointerEvent,
 } from "react";
 import {
   ApiError,
   distinctValues,
   getUiState,
+  listProviders,
   onEventsAppended,
   onUnviewedChanged,
   queryEvents,
@@ -19,12 +21,14 @@ import {
   type EventCursor,
   type Event,
   type EventQuery,
+  type ProviderDescriptor,
   type Level,
   type SubjectGroup,
   type ValueCount,
 } from "../api";
+import { relativeTime } from "../pane/RecordRow";
 import { EventDetail } from "./EventDetail";
-import { providerDef, valueAt } from "./providers";
+import { COMMON_COLUMNS, providerDef, valueAt, type Column } from "./providers";
 import { hasToken, parseQuery, setToken, toggleToken } from "./query";
 
 const GROUP_PAGE = 50;
@@ -40,6 +44,7 @@ const DETAIL_MAX_FRACTION = 0.7;
 const DETAIL_DEFAULT = 200;
 const KEY_STEP = 16;
 const LEVELS: readonly Level[] = ["alert", "pane", "ignore"];
+const LEVEL_GLYPH: Record<Level, string> = { alert: "\u25CF", pane: "\u25CB", ignore: "\u00B7" };
 const PRESETS = [
   { label: "1d", days: 1 },
   { label: "7d", days: 7 },
@@ -68,6 +73,40 @@ function tokenValue(text: string, key: string): string {
 function localTime(utc: string): string {
   const d = new Date(utc);
   return Number.isNaN(d.getTime()) ? utc : d.toLocaleString();
+}
+
+function EventCells({
+  event,
+  when,
+  columns,
+  last,
+}: {
+  event: Event;
+  when: string;
+  columns: Column[];
+  last: ReactNode;
+}) {
+  return (
+    <>
+      <span className={"ev-glyph ev-glyph-" + event.level} aria-hidden="true">
+        {LEVEL_GLYPH[event.level]}
+      </span>
+      <span className="ev-when" title={localTime(when)}>
+        {relativeTime(when)}
+      </span>
+      <span className="ev-title" title={event.title}>
+        {event.title}
+      </span>
+      {columns.map((c) => (
+        <span key={c.path} title={cell(event, c.path)}>
+          {cell(event, c.path)}
+        </span>
+      ))}
+      <span title={event.type}>{event.type}</span>
+      <span title={event.actor.displayName}>{event.actor.displayName}</span>
+      <span className="ev-count">{last}</span>
+    </>
+  );
 }
 
 function cell(event: Event, path: string): string {
@@ -184,6 +223,8 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [scopeValues, setScopeValues] = useState<ValueCount[]>([]);
+  const [providers, setProviders] = useState<ProviderDescriptor[]>([]);
+  const [rangeOpen, setRangeOpen] = useState(false);
   const [typeValues, setTypeValues] = useState<ValueCount[]>([]);
   const [expanded, setExpanded] = useState<Record<string, Expanded>>({});
   const [selected, setSelected] = useState<Event | null>(null);
@@ -206,6 +247,16 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
     let cancelled = false;
     getUiState()
       .then((s) => !cancelled && setConnections(s.connections))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    listProviders()
+      .then((p) => !cancelled && setProviders(p ?? []))
       .catch(() => {});
     return () => {
       cancelled = true;
@@ -238,7 +289,7 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
     connections.find((c) => c.id === connectionId)?.provider ?? null;
   const def = providerDef(provider);
   const scopePath = def.scope?.path;
-  const columns = def.columns;
+  const columns = def.columns.filter((c) => !COMMON_COLUMNS.some((k) => k.path === c.path));
   const parsed = parseQuery(applied, scopePath);
   const queryKey = JSON.stringify(
     appliedFilter ? { ...parsed.query, text: appliedFilter } : parsed.query,
@@ -445,10 +496,31 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
   };
 
   const gridStyle = {
-    gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr)) 56px 72px 150px`,
+    gridTemplateColumns: `16px 36px minmax(0, 2fr) repeat(${columns.length}, minmax(0, 1fr)) minmax(0, 1fr) minmax(0, 1fr) 72px`,
   };
   const afterValue = tokenValue(applied, "after");
   const hasBefore = hasToken(applied, "before");
+  const presetDays = PRESETS.find((p) => afterValue === daysAgo(p.days))?.days;
+  const customRange = hasBefore || (afterValue !== "" && presetDays === undefined);
+  const showRange = rangeOpen || customRange;
+  const noRange = afterValue === "" && !hasBefore;
+  const typeValue = tokenValue(applied, "type");
+  const railGroups: Array<{ provider: string; label: string; items: ConnectionStatus[] }> = [];
+  for (const c of connections) {
+    let g = railGroups.find((x) => x.provider === c.provider);
+    if (!g) {
+      const label = providers.find((p) => p.kind === c.provider)?.displayName ?? c.provider;
+      g = { provider: c.provider, label: label.toUpperCase(), items: [] };
+      railGroups.push(g);
+    }
+    g.items.push(c);
+  }
+  const pickPreset = (days: number | null) => {
+    setRangeOpen(false);
+    commit(
+      setToken(setToken(text, "before", null), "after", days === null ? null : daysAgo(days)),
+    );
+  };
 
   return (
     <div className="events-view">
@@ -457,26 +529,34 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
         aria-label="Connections"
         style={{ width: railWidth }}
       >
+        <div className="rail-heading">SOURCES</div>
         <button
           type="button"
           className={connectionId === "" ? "rail-item rail-active" : "rail-item"}
           aria-pressed={connectionId === ""}
           onClick={() => commit(setToken(setToken(text, "conn", null), "scope", null))}
         >
-          All
+          all
         </button>
-        {connections.map((c) => (
-          <button
-            key={c.id}
-            type="button"
-            className={connectionId === c.id ? "rail-item rail-active" : "rail-item"}
-            aria-pressed={connectionId === c.id}
-            onClick={() =>
-              commit(setToken(setToken(text, "conn", c.id), "scope", null))
-            }
-          >
-            {c.id}
-          </button>
+        {railGroups.map((g) => (
+          <div key={g.provider} role="group" aria-label={g.label}>
+            <div className="rail-group" aria-hidden="true">
+              {g.label}
+            </div>
+            {g.items.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className={connectionId === c.id ? "rail-item rail-active" : "rail-item"}
+                aria-pressed={connectionId === c.id}
+                onClick={() =>
+                  commit(setToken(setToken(text, "conn", c.id), "scope", null))
+                }
+              >
+                {c.id}
+              </button>
+            ))}
+          </div>
         ))}
       </nav>
       <Separator
@@ -505,75 +585,86 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
               ))}
             </select>
           )}
-          <div className="chip-group" role="group" aria-label="Date range">
+          <div className="seg-group" role="group" aria-label="Date range">
             {PRESETS.map((p) => (
               <button
                 key={p.label}
                 type="button"
-                className="chip"
-                aria-pressed={afterValue === daysAgo(p.days) && !hasBefore}
-                onClick={() =>
-                  commit(setToken(setToken(text, "before", null), "after", daysAgo(p.days)))
-                }
+                className="seg"
+                aria-pressed={presetDays === p.days && !hasBefore && !rangeOpen}
+                onClick={() => pickPreset(p.days)}
               >
                 {p.label}
               </button>
             ))}
             <button
               type="button"
-              className="chip"
-              aria-pressed={afterValue === "" && !hasBefore}
-              onClick={() =>
-                commit(setToken(setToken(text, "before", null), "after", null))
-              }
+              className="seg"
+              aria-pressed={noRange && !rangeOpen}
+              onClick={() => pickPreset(null)}
             >
               all
             </button>
+            <button
+              type="button"
+              className="seg"
+              aria-pressed={showRange}
+              onClick={() => setRangeOpen(true)}
+            >
+              range...
+            </button>
           </div>
-          <label className="date-field">
-            after
-            <input
-              type="date"
-              aria-label="After date"
-              value={afterValue}
-              onChange={(e) => commit(setToken(text, "after", e.target.value || null))}
-            />
-          </label>
-          <label className="date-field">
-            before
-            <input
-              type="date"
-              aria-label="Before date"
-              value={tokenValue(applied, "before")}
-              onChange={(e) => commit(setToken(text, "before", e.target.value || null))}
-            />
-          </label>
-          <div className="chip-group" role="group" aria-label="Level">
+          {showRange && (
+            <>
+              <label className="date-field">
+                after
+                <input
+                  type="date"
+                  aria-label="After date"
+                  value={afterValue}
+                  onChange={(e) => commit(setToken(text, "after", e.target.value || null))}
+                />
+              </label>
+              <label className="date-field">
+                before
+                <input
+                  type="date"
+                  aria-label="Before date"
+                  value={tokenValue(applied, "before")}
+                  onChange={(e) => commit(setToken(text, "before", e.target.value || null))}
+                />
+              </label>
+            </>
+          )}
+          <div className="tog-group" role="group" aria-label="Level">
             {LEVELS.map((l) => (
               <button
                 key={l}
                 type="button"
-                className="chip"
+                className="tog"
                 aria-pressed={hasToken(applied, "level", l)}
                 onClick={() => commit(toggleToken(text, "level", l))}
               >
+                <span aria-hidden="true">{LEVEL_GLYPH[l]} </span>
                 {l}
               </button>
             ))}
           </div>
-          <div className="chip-group" role="group" aria-label="Type">
-            {typeValues.slice(0, 12).map((t) => (
-              <button
-                key={t.value}
-                type="button"
-                className="chip"
-                aria-pressed={hasToken(applied, "type", t.value)}
-                onClick={() => commit(toggleToken(text, "type", t.value))}
-              >
-                {t.value}
-              </button>
+          <select
+            aria-label="Type"
+            value={typeValue}
+            onChange={(e) => commit(setToken(text, "type", e.target.value || null))}
+          >
+            <option value="">type: any</option>
+            {typeValue && !typeValues.some((t) => t.value === typeValue) && (
+              <option value={typeValue}>{typeValue}</option>
+            )}
+            {typeValues.map((t) => (
+              <option key={t.value} value={t.value}>
+                {`${t.value} (${t.count})`}
+              </option>
             ))}
-          </div>
+          </select>
           <input
             type="text"
             className="events-search"
@@ -608,12 +699,15 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
           )}
           {groups.length > 0 && (
             <div className="events-grid events-head" style={gridStyle}>
+              <span />
+              <span>Updated</span>
+              <span>Title</span>
               {columns.map((c) => (
                 <span key={c.path}>{c.label}</span>
               ))}
+              <span>Type</span>
+              <span>Actor</span>
               <span>Events</span>
-              <span>Unviewed</span>
-              <span>Last activity</span>
             </div>
           )}
           {groups.map((g) => {
@@ -627,14 +721,17 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
                   aria-expanded={!!open}
                   onClick={() => toggleGroup(g.subjectKey)}
                 >
-                  {columns.map((c) => (
-                    <span key={c.path} title={cell(g.latest, c.path)}>
-                      {cell(g.latest, c.path)}
-                    </span>
-                  ))}
-                  <span>{g.count}</span>
-                  <span>{g.unviewed > 0 ? g.unviewed : ""}</span>
-                  <span>{localTime(g.lastUtc)}</span>
+                  <EventCells
+                    event={g.latest}
+                    when={g.lastUtc}
+                    columns={columns}
+                    last={
+                      <>
+                        {g.count}
+                        {g.unviewed > 0 && <span className="ev-new">new</span>}
+                      </>
+                    }
+                  />
                 </button>
                 {open && (
                   <div className="events-children">
@@ -651,14 +748,7 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
                         aria-pressed={selected?.id === ev.id}
                         onClick={() => setSelected(ev)}
                       >
-                        {columns.map((c) => (
-                          <span key={c.path} title={cell(ev, c.path)}>
-                            {cell(ev, c.path)}
-                          </span>
-                        ))}
-                        <span />
-                        <span />
-                        <span />
+                        <EventCells event={ev} when={ev.occurredUtc} columns={columns} last={null} />
                       </button>
                     ))}
                     {open.loading && <div className="muted">loading</div>}
@@ -711,7 +801,12 @@ export function EventsView({ initialConnection, onSelectEvent }: Props) {
           }}
         >
           {selected ? (
-            <EventDetail event={selected} onClose={() => setSelected(null)} />
+            <EventDetail
+              event={selected}
+              connection={query.connection ?? null}
+              group={groups.find((g) => g.subjectKey === selected.subjectKey) ?? null}
+              onClose={() => setSelected(null)}
+            />
           ) : (
             <div className="muted">select an event</div>
           )}

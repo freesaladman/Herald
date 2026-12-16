@@ -310,6 +310,12 @@ export interface HookExplain {
   error: string | null;
 }
 
+export interface HookMatchPreview {
+  matches: Event[];
+  scanned: number;
+  truncated: boolean;
+}
+
 export class ApiError extends Error {
   constructor(message: string) {
     super(message);
@@ -462,3 +468,13 @@ export const onMainNavigate = (
   cb: (nav: MainNav) => void,
 ): Promise<UnlistenFn> =>
   listen<MainNav>(EVENT_MAIN_NAVIGATE, (e) => cb(e.payload));
+export const listHookLastRuns = () =>
+  call<HookRunRecord[]>("list_hook_last_runs");
+export const previewHookMatches = (
+  hook: HookConfig,
+  sinceHours: number,
+  limit: number,
+) => call<HookMatchPreview>("preview_hook_matches", { hook, sinceHours, limit });
+export const lastHookMatch = (name: string, sinceHours: number) =>
+  call<Event | null>("last_hook_match", { name, sinceHours });
+export const openConfigFile = () => call<void>("open_config_file");

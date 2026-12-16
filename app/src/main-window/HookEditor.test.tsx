@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import type { HookConfig } from "../api";
+import type { Event, HookConfig, HookMatchPreview } from "../api";
 import { HookEditor, NEW_HOOK, hookToToml } from "./HookEditor";
 
 const existing: HookConfig = {
@@ -14,11 +14,20 @@ const existing: HookConfig = {
 
 function setup(
   original: HookConfig | null,
-  opts: { saveError?: string } = {},
+  opts: {
+    saveError?: string;
+    preview?: (hook: HookConfig) => HookMatchPreview | Promise<HookMatchPreview>;
+    seen?: Array<{ value: string; count: number }>;
+  } = {},
 ) {
   const calls: Array<{ cmd: string; args: unknown }> = [];
   mockIPC((cmd, args) => {
     calls.push({ cmd, args });
+    if (cmd === "preview_hook_matches") {
+      const hook = (args as { hook: HookConfig }).hook;
+      return opts.preview ? opts.preview(hook) : { matches: [], scanned: 0, truncated: false };
+    }
+    if (cmd === "distinct_values") return opts.seen ?? [];
     if (cmd === "get_hook_toml") return '[[hooks]]\nname = "notify"\n';
     if ((cmd === "save_hook" || cmd === "save_hook_toml") && opts.saveError)
       throw opts.saveError;
@@ -40,11 +49,10 @@ describe("HookEditor", () => {
     const user = userEvent.setup();
     const { calls, onSaved } = setup(null);
     await user.type(screen.getByLabelText("Name"), "build");
-    await user.click(screen.getByRole("button", { name: "Add On glob" }));
-    await user.type(screen.getByLabelText("On glob 1"), "pr.*");
+    await user.type(screen.getByLabelText("Add event type"), "pr.*{Enter}");
     await user.click(screen.getByRole("button", { name: "Add Argument default" }));
     await user.type(screen.getByLabelText("Argument default 1"), "make");
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: "save hook" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(calls.find((c) => c.cmd === "save_hook")?.args).toEqual({
       hook: {
@@ -66,7 +74,7 @@ describe("HookEditor", () => {
     await user.click(screen.getByRole("button", { name: "Add match" }));
     await user.type(screen.getByLabelText("Match key 1"), "actor.kind");
     await user.type(screen.getByLabelText("Match value 1 1"), "human");
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: "save hook" }));
     await waitFor(() => expect(calls.some((c) => c.cmd === "save_hook")).toBe(true));
     const args = calls.find((c) => c.cmd === "save_hook")?.args as {
       hook: HookConfig;
@@ -82,7 +90,7 @@ describe("HookEditor", () => {
     const { calls } = setup(existing);
     await user.selectOptions(screen.getByLabelText("Action"), "open-url");
     expect(screen.queryByRole("group", { name: "Argument default" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: "save hook" }));
     await waitFor(() => expect(calls.some((c) => c.cmd === "save_hook")).toBe(true));
     const hook = (calls.find((c) => c.cmd === "save_hook")?.args as { hook: HookConfig }).hook;
     expect(hook.action).toBe("open-url");
@@ -97,7 +105,7 @@ describe("HookEditor", () => {
     await waitFor(() => expect(box.value).toContain('name = "notify"'));
     expect(calls.find((c) => c.cmd === "get_hook_toml")?.args).toEqual({ name: "notify" });
     await user.type(box, "# x");
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: "save hook" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(calls.find((c) => c.cmd === "save_hook_toml")?.args).toEqual({
       text: '[[hooks]]\nname = "notify"\n# x',
@@ -133,7 +141,9 @@ describe("HookEditor", () => {
     const user = userEvent.setup();
     const { onSaved } = setup(null, { saveError: "hooks[0].on: empty\nhooks[0].name: required" });
     await user.type(screen.getByLabelText("Name"), "build");
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.type(screen.getByLabelText("Add event type"), "pr.*{Enter}");
+    await user.selectOptions(screen.getByLabelText("Action"), "open-url");
+    await user.click(screen.getByRole("button", { name: "save hook" }));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("hooks[0].on: empty");
     expect(alert.textContent).toContain("hooks[0].name: required");
@@ -155,7 +165,7 @@ describe("HookEditor", () => {
   it("Cancel on an untouched form closes without asking", async () => {
     const user = userEvent.setup();
     const { onClose } = setup(existing);
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "cancel" }));
     expect(onClose).toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -169,7 +179,7 @@ describe("HookEditor", () => {
     };
     const { calls } = setup(hook);
     await user.click(screen.getByRole("button", { name: "Add Argument default" }));
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: "save hook" }));
     await waitFor(() => expect(calls.some((c) => c.cmd === "save_hook")).toBe(true));
     const saved = (calls.find((c) => c.cmd === "save_hook")?.args as { hook: HookConfig }).hook;
     expect(saved.run).toEqual(hook.run);
@@ -188,7 +198,7 @@ describe("HookEditor", () => {
     await user.type(screen.getByLabelText("Match value 2 3"), "  d  ");
     await user.click(adds[1]);
     await user.click(adds[0]);
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: "save hook" }));
     await waitFor(() => expect(calls.some((c) => c.cmd === "save_hook")).toBe(true));
     const saved = (calls.find((c) => c.cmd === "save_hook")?.args as { hook: HookConfig }).hook;
     expect(saved.match).toEqual({ "run.result": "", title: ["a b ", "c", "d"] });
@@ -204,7 +214,7 @@ describe("HookEditor", () => {
     await user.clear(box);
     await user.type(box, "1234567890");
     expect(screen.getByRole("alert").textContent).toContain("whole number");
-    expect(screen.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "save hook" })).toHaveProperty("disabled", true);
     expect(calls.some((c) => c.cmd === "save_hook")).toBe(false);
   });
 
@@ -219,8 +229,231 @@ describe("HookEditor", () => {
     expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("notify");
   });
 
+  it("disables save until name, an on entry and a command or open-link exist", async () => {
+    const user = userEvent.setup();
+    setup(null);
+    const save = () => screen.getByRole("button", { name: "save hook" });
+    expect(save()).toHaveProperty("disabled", true);
+    await user.type(screen.getByLabelText("Name"), "build");
+    expect(save()).toHaveProperty("disabled", true);
+    await user.type(screen.getByLabelText("Add event type"), "pr.*{Enter}");
+    expect(save()).toHaveProperty("disabled", true);
+    await user.click(screen.getByRole("button", { name: "Add Argument default" }));
+    await user.type(screen.getByLabelText("Argument default 1"), "  ");
+    expect(save()).toHaveProperty("disabled", true);
+    await user.type(screen.getByLabelText("Argument default 1"), "make");
+    expect(save()).toHaveProperty("disabled", false);
+    await user.clear(screen.getByLabelText("Argument default 1"));
+    expect(save()).toHaveProperty("disabled", true);
+    await user.selectOptions(screen.getByLabelText("Action"), "open-url");
+    expect(save()).toHaveProperty("disabled", false);
+    await user.click(screen.getByRole("button", { name: "Remove pr.*" }));
+    expect(save()).toHaveProperty("disabled", true);
+    await user.clear(screen.getByLabelText("Name"));
+    await user.type(screen.getByLabelText("Add event type"), "run.*{Enter}");
+    expect(save()).toHaveProperty("disabled", true);
+  });
+
+  it("adds and removes WHEN chips, ignoring blanks and duplicates", async () => {
+    const user = userEvent.setup();
+    const { calls } = setup(existing);
+    const box = screen.getByLabelText("Add event type");
+    await user.type(box, "run.failed{Enter}");
+    await user.type(box, "  {Enter}");
+    await user.type(box, "pr.*{Enter}");
+    await user.click(screen.getByRole("button", { name: "Remove pr.*" }));
+    await user.click(screen.getByRole("button", { name: "save hook" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "save_hook")).toBe(true));
+    const hook = (calls.find((c) => c.cmd === "save_hook")?.args as { hook: HookConfig }).hook;
+    expect(hook.on).toEqual(["run.failed"]);
+  });
+
+  it("toggles the more disclosure and saves its fields", async () => {
+    const user = userEvent.setup();
+    const { calls } = setup(existing);
+    const more = screen.getByText("more").closest("details") as HTMLDetailsElement;
+    expect(more.open).toBe(false);
+    await user.click(screen.getByText("more"));
+    expect(more.open).toBe(true);
+    await user.type(screen.getByLabelText("Working directory"), "C:/repo-alpha");
+    await user.click(screen.getByLabelText("Detached"));
+    const t = screen.getByLabelText("Timeout (seconds)");
+    await user.clear(t);
+    await user.type(t, "5");
+    await user.click(screen.getByLabelText("Enabled"));
+    await user.click(screen.getByRole("button", { name: "save hook" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "save_hook")).toBe(true));
+    const hook = (calls.find((c) => c.cmd === "save_hook")?.args as { hook: HookConfig }).hook;
+    expect(hook).toMatchObject({ cwd: "C:/repo-alpha", detached: true, timeout_secs: 5, enabled: false });
+    await user.click(screen.getByText("more"));
+    expect(more.open).toBe(false);
+  });
+
+  it("commits uncommitted add-box text on save, splitting commas, and counts it as dirty", async () => {
+    const user = userEvent.setup();
+    const { calls, onClose } = setup(existing);
+    await user.type(screen.getByLabelText("Add event type"), "run.failed, pr.*, ,issue.*");
+    await user.keyboard("{Escape}");
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Keep editing" }));
+    expect(onClose).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "save hook" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "save_hook")).toBe(true));
+    const hook = (calls.find((c) => c.cmd === "save_hook")?.args as { hook: HookConfig }).hook;
+    expect(hook.on).toEqual(["pr.*", "run.failed", "issue.*"]);
+  });
+
+  it("keeps commas inside braces when splitting globs", async () => {
+    const user = userEvent.setup();
+    const { calls } = setup(null);
+    await user.type(screen.getByLabelText("Name"), "b");
+    await user.selectOptions(screen.getByLabelText("Action"), "open-url");
+    await user.type(screen.getByLabelText("Add event type"), "pr.{{opened,closed}, run.*");
+    await user.click(screen.getByRole("button", { name: "save hook" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "save_hook")).toBe(true));
+    const hook = (calls.find((c) => c.cmd === "save_hook")?.args as { hook: HookConfig }).hook;
+    expect(hook.on).toEqual(["pr.{opened,closed}", "run.*"]);
+  });
+
+  it("shows existing per-OS commands, locks the toggle and saves them unchanged", async () => {
+    const user = userEvent.setup();
+    const hook: HookConfig = { ...existing, run: { windows: ["cmd", "/c", "x"] } };
+    const { calls } = setup(hook);
+    const toggle = screen.getByLabelText("Per-OS overrides") as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    expect(toggle.disabled).toBe(true);
+    expect((screen.getByLabelText("Argument windows 1") as HTMLInputElement).value).toBe("cmd");
+    const save = screen.getByRole("button", { name: "save hook" });
+    expect(save).toHaveProperty("disabled", false);
+    await user.click(save);
+    await waitFor(() => expect(calls.some((c) => c.cmd === "save_hook")).toBe(true));
+    expect((calls.find((c) => c.cmd === "save_hook")?.args as { hook: HookConfig }).hook.run).toEqual(hook.run);
+  });
+
+  it("explains what is missing while save is disabled", async () => {
+    const user = userEvent.setup();
+    setup(null);
+    const save = screen.getByRole("button", { name: "save hook" });
+    expect(screen.getByText("needs: name, event type, command")).toBeTruthy();
+    expect(save.getAttribute("aria-describedby")).toBeTruthy();
+    await user.type(screen.getByLabelText("Name"), "b");
+    expect(screen.getByText("needs: event type, command")).toBeTruthy();
+  });
+
   it("escapes DEL and lone surrogates in TOML strings", () => {
     const t = hookToToml({ ...NEW_HOOK, name: "a\u007Fb\uD800c" });
     expect(t).toContain(String.raw`name = "a\u007Fb`+"\uFFFD"+`c"`);
+  });
+
+  describe("right column", () => {
+    const ev = (id: string, title: string): Event =>
+      ({ id, title, type: "pr.opened", occurredUtc: "2026-12-15T10:00:00Z" }) as Event;
+    const previewCalls = (calls: Array<{ cmd: string; args: unknown }>) =>
+      calls.filter((c) => c.cmd === "preview_hook_matches");
+
+    it("debounces rapid edits into one preview call with the latest draft, uncommitted on-text included", async () => {
+      const user = userEvent.setup();
+      const { calls } = setup(null, {
+        preview: () => ({ matches: [ev("1", "Alpha <b>opened</b>")], scanned: 5, truncated: false }),
+      });
+      await user.type(screen.getByLabelText("Add event type"), "pr.*");
+      await screen.findByText(/Alpha <b>opened<\/b>/);
+      expect(previewCalls(calls)).toHaveLength(1);
+      expect((previewCalls(calls)[0].args as { hook: HookConfig; sinceHours: number; limit: number })).toMatchObject({
+        hook: { on: ["pr.*"] },
+        sinceHours: 24,
+        limit: 20,
+      });
+      expect(screen.getByText("1 event")).toBeInTheDocument();
+    });
+
+    it("does not call preview without on entries and shows a hint", async () => {
+      const user = userEvent.setup();
+      const { calls } = setup(null);
+      await user.type(screen.getByLabelText("Name"), "x");
+      await new Promise((r) => setTimeout(r, 600));
+      expect(previewCalls(calls)).toHaveLength(0);
+      expect(screen.getByText("Add an event type to preview matches.")).toBeInTheDocument();
+    });
+
+    it("drops a stale response that resolves after a newer one", async () => {
+      const user = userEvent.setup();
+      const pending: Array<(p: HookMatchPreview) => void> = [];
+      const { calls } = setup(existing, {
+        preview: () => new Promise<HookMatchPreview>((res) => pending.push(res)),
+      });
+      await waitFor(() => expect(pending).toHaveLength(1));
+      await user.type(screen.getByLabelText("Add event type"), "run.*{Enter}");
+      await waitFor(() => expect(pending).toHaveLength(2));
+      pending[1]({ matches: [ev("2", "Newer")], scanned: 1, truncated: false });
+      await screen.findByText(/Newer/);
+      pending[0]({ matches: [ev("1", "Older")], scanned: 1, truncated: false });
+      await new Promise((r) => setTimeout(r, 50));
+      expect(screen.queryByText(/Older/)).toBeNull();
+      expect(previewCalls(calls)).toHaveLength(2);
+    });
+
+    it("shows the truncated note, the empty state and errors", async () => {
+      setup(existing, {
+        preview: () => ({ matches: [ev("1", "A")], scanned: 500, truncated: true }),
+      });
+      expect(await screen.findByText("+ more (scanned 500)")).toBeInTheDocument();
+      expect(screen.getByText("1+ events")).toBeInTheDocument();
+      cleanup();
+      setup(existing);
+      expect(await screen.findByText("nothing in the last 24h")).toBeInTheDocument();
+      cleanup();
+      setup(existing, {
+        preview: () => {
+          throw "scan failed";
+        },
+      });
+      expect(await screen.findByText("scan failed")).toBeInTheDocument();
+    });
+
+    it("clears the old list while the new draft is pending and survives a null reply", async () => {
+      const user = userEvent.setup();
+      let n = 0;
+      setup(existing, {
+        preview: () => {
+          n++;
+          return (n === 1 ? { matches: [ev("1", "First")], scanned: 1, truncated: false } : null) as never;
+        },
+      });
+      await screen.findByText(/First/);
+      expect(screen.getByText("1 event")).toBeInTheDocument();
+      await user.type(screen.getByLabelText("Add event type"), "x");
+      expect(screen.queryByText(/First/)).toBeNull();
+      expect(await screen.findByText("Unexpected preview response.")).toBeInTheDocument();
+    });
+
+    it("previews the TOML the form would write and updates with it", async () => {
+      const user = userEvent.setup();
+      setup(existing);
+      const pre = screen.getByLabelText("Writes to config.toml").querySelector("pre");
+      expect(pre?.textContent).toBe(hookToToml(existing));
+      await user.type(screen.getByLabelText("Name"), "2");
+      expect(pre?.textContent).toContain(`name = "notify2"`);
+    });
+
+    it("fetches seen-today chips once, adds on click and hides present ones", async () => {
+      const user = userEvent.setup();
+      const { calls } = setup(existing, {
+        seen: [
+          { value: "pr.*", count: 9 },
+          { value: "run.failed", count: 3 },
+        ],
+      });
+      expect(await screen.findByRole("button", { name: "run.failed (3)" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "pr.* (9)" })).toBeNull();
+      await user.click(screen.getByRole("button", { name: "run.failed (3)" }));
+      expect(screen.queryByRole("button", { name: "run.failed (3)" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Remove run.failed" })).toBeInTheDocument();
+      expect(calls.filter((c) => c.cmd === "distinct_values")).toHaveLength(1);
+      expect(calls.find((c) => c.cmd === "distinct_values")?.args).toMatchObject({
+        connection: null,
+        path: "type",
+        limit: 20,
+      });
+    });
   });
 });

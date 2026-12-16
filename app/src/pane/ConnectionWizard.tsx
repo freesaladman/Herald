@@ -23,10 +23,6 @@ const NAME_PATTERN = /^[a-z0-9-]+$/;
 const NAME_MESSAGE = "Use lowercase letters, digits and - only";
 const STEPS = ["Provider", "Sign in", "Details"];
 const SEARCH_THRESHOLD = 10;
-const PROVIDER_BLURBS: Record<string, string> = {
-  ado: "Pull requests, pipelines and releases",
-  sentry: "New and regressed issues",
-};
 
 export function errorMessage(e: unknown): string {
   return e instanceof ApiError ? e.message : String(e);
@@ -471,7 +467,13 @@ export function ConnectionWizard({
         {STEPS.map((label, i) => (
           <li
             key={label}
-            className={i + 1 === step ? "wizard-step-current" : undefined}
+            className={
+              i + 1 === step
+                ? "wizard-step-current"
+                : i + 1 < step
+                  ? "wizard-step-done"
+                  : undefined
+            }
             aria-current={i + 1 === step ? "step" : undefined}
           >
             {i + 1}. {label}
@@ -486,27 +488,24 @@ export function ConnectionWizard({
 
       <div ref={stepRef}>
         {step === 1 && (
-          <div className="wizard-cards">
+          <div>
             <div className="section-label">pick a provider</div>
             {providers === null && !error && (
               <span className="field-help">Loading providers</span>
             )}
-            {providers?.map((p) => (
-              <button
-                key={p.kind}
-                type="button"
-                className="wizard-card"
-                aria-label={p.displayName}
-                onClick={() => pickProvider(p)}
-              >
-                <span className="wizard-card-name">{p.displayName}</span>
-                {PROVIDER_BLURBS[p.kind] && (
-                  <span className="wizard-card-desc">
-                    {PROVIDER_BLURBS[p.kind]}
-                  </span>
-                )}
-              </button>
-            ))}
+            <div className="wizard-cards">
+              {providers?.map((p) => (
+                <button
+                  key={p.kind}
+                  type="button"
+                  className="wizard-card"
+                  aria-label={p.displayName}
+                  onClick={() => pickProvider(p)}
+                >
+                  <span className="wizard-card-name">{p.displayName}</span>
+                </button>
+              ))}
+            </div>
             <div className="wizard-actions">
               <button
                 type="button"

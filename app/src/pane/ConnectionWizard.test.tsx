@@ -532,4 +532,29 @@ describe("Connection wizard header", () => {
     await click("Back to connections");
     expect(screen.queryByRole("dialog")).toBeNull();
   });
+
+  it("renders the provider step as cards from listProviders and marks done steps", async () => {
+    setup();
+    await userEvent.click(screen.getByRole("button", { name: "Add connection" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Connection wizard",
+    });
+    const cards = await within(dialog).findAllByRole("button", {
+      name: /Azure DevOps|Other Host/,
+    });
+    expect(cards.map((c) => c.textContent)).toEqual([
+      "Azure DevOps",
+      "Other Host",
+    ]);
+    expect(screen.getByText(/1\. Provider/).getAttribute("aria-current")).toBe(
+      "step",
+    );
+    await userEvent.click(cards[0]);
+    expect(screen.getByText(/1\. Provider/).className).toBe(
+      "wizard-step-done",
+    );
+    expect(screen.getByText(/2\. Sign in/).getAttribute("aria-current")).toBe(
+      "step",
+    );
+  });
 });

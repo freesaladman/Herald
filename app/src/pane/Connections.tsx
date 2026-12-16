@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   clearSecret,
   listConnections,
+  listProviders,
   removeConnection,
   setSecret,
   testConnection,
@@ -13,18 +14,11 @@ import { SubHeader } from "./SubHeader";
 
 const CONFIRM_MS = 3000;
 
-const stateClass: Record<AuthState, string> = {
-  ok: "sev-text-success",
-  missing: "sev-text-warn",
-  invalid: "sev-text-critical",
-  unknown: "muted",
-};
-
-const stateDot: Record<AuthState, string> = {
-  ok: "var(--sev-success)",
-  missing: "var(--sev-warn)",
-  invalid: "var(--sev-critical)",
-  unknown: "var(--muted)",
+const stateTone: Record<AuthState, string> = {
+  ok: "conn-ok",
+  missing: "conn-bad",
+  invalid: "conn-bad",
+  unknown: "conn-muted",
 };
 
 const section: CSSProperties = {
@@ -82,11 +76,13 @@ function ConfirmRemove({
 
 function ConnectionCard({
   connection: c,
+  providerName,
   secretsNative,
   onEdit,
   onRemove,
 }: {
   connection: ConnectionStatus;
+  providerName: string;
   secretsNative: boolean;
   onEdit: () => void;
   onRemove: () => void;
@@ -156,27 +152,28 @@ function ConnectionCard({
   const inputId = `secret-${c.id}`;
 
   return (
-    <section className="card" aria-label={`Connection ${c.id}`}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <strong>
-          <span aria-hidden="true" style={{ color: stateDot[c.authState] }}>
-            ●
-          </span>{" "}
-          {c.id}
-        </strong>
-        <span className="muted">
-          {c.provider}:{c.authMethod}
+    <section className="conn-row" aria-label={`Connection ${c.id}`}>
+      <div className="conn-head">
+        <span
+          role="img"
+          aria-label={`Auth state: ${c.authState}`}
+          className={`conn-dot ${stateTone[c.authState]}`}
+        >
+          ●
         </span>
+        <strong>
+          {providerName} · {c.id}
+        </strong>
+        <span className="conn-sub">{c.authMethod}</span>
         <span
           data-testid={`auth-state-${c.id}`}
-          className={stateClass[c.authState]}
-          style={{ fontWeight: 600 }}
+          className={`conn-status ${stateTone[c.authState]}`}
         >
           {c.authState}
         </span>
       </div>
       {((showIdentity && c.identity) || isAzcli) && (
-        <div className="kv">
+        <div className="kv conn-kv">
           {showIdentity && c.identity && (
             <>
               <span>user</span>
@@ -226,60 +223,56 @@ function ConnectionCard({
           </button>
         </form>
       )}
-      <div className="card-actions">
+      <div className="conn-actions">
         <button
           type="button"
-          className="btn btn-ghost"
+          className="conn-link"
           aria-label="Test connection"
           onClick={test}
         >
-          [test]
+          test
         </button>
-        {!isAzcli && !showSecretForm && (
-          <button
-            type="button"
-            className="btn btn-ghost"
-            aria-label={`Replace ${c.secretLabel.toLowerCase()}`}
-            onClick={() => setReplacing(true)}
-          >
-            [replace {c.secretLabel.toLowerCase()}]
-          </button>
-        )}
-        {!isAzcli && (
-          <button
-            type="button"
-            className={`btn btn-ghost${confirmClear ? " btn-danger-text" : ""}`}
-            aria-label={confirmClear ? "Confirm clear" : "Clear"}
-            onClick={clear}
-          >
-            {confirmClear ? "[confirm clear]" : "[clear]"}
-          </button>
-        )}
-        <span style={{ flex: 1 }} />
         <button
           type="button"
-          className="btn btn-ghost btn-muted"
+          className="conn-link"
           aria-label="Edit"
           onClick={onEdit}
         >
           edit
         </button>
+        {!isAzcli && !showSecretForm && (
+          <button
+            type="button"
+            className="conn-link"
+            aria-label={`Replace ${c.secretLabel.toLowerCase()}`}
+            onClick={() => setReplacing(true)}
+          >
+            replace token
+          </button>
+        )}
+        {!isAzcli && (
+          <button
+            type="button"
+            className={`conn-link${confirmClear ? " conn-link-danger" : ""}`}
+            aria-label={confirmClear ? "Confirm clear" : "Clear"}
+            onClick={clear}
+          >
+            {confirmClear ? "confirm clear" : "clear"}
+          </button>
+        )}
         <button
           type="button"
-          className="btn btn-ghost btn-danger-text"
+          className="conn-link conn-link-danger"
           aria-label="Remove"
           onClick={onRemove}
         >
-          rm
+          remove
         </button>
       </div>
       {message && (
         <div
           role="status"
-          className={
-            message.tone === "muted" ? "muted" : `sev-text-${message.tone}`
-          }
-          style={{ fontSize: 11.5 }}
+          className={`conn-message ${message.tone === "muted" ? "conn-muted" : message.tone === "success" ? "conn-ok" : "conn-bad"}`}
         >
           {message.text}
         </div>
@@ -317,7 +310,21 @@ export function Connections({
     base: ConnectionStatus[];
     list: ConnectionStatus[];
   } | null>(null);
+  const [names, setNames] = useState<Record<string, string>>({});
   const shown = fresh && fresh.base === connections ? fresh.list : connections;
+
+  useEffect(() => {
+    let live = true;
+    listProviders()
+      .then((ps) => {
+        if (!live || !Array.isArray(ps)) return;
+        setNames(Object.fromEntries(ps.map((p) => [p.kind, p.displayName])));
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
 
   const refresh = () =>
     listConnections()
@@ -376,9 +383,9 @@ export function Connections({
           </SubHeader>
         )}
         <div className="row">
-          <span className="section-label">
+          <h2 className="section-label conn-heading">
             connections <span className="faint">[{shown.length}]</span>
-          </span>
+          </h2>
           <span style={{ flex: 1 }} />
           <button
             type="button"
@@ -411,11 +418,12 @@ export function Connections({
             No connections yet. Add one to start watching.
           </div>
         )}
-        <div className="card-list">
+        <div className="conn-list">
           {shown.map((c) => (
             <ConnectionCard
               key={c.id}
               connection={c}
+              providerName={names[c.provider] ?? c.provider}
               secretsNative={secretsNative}
               onEdit={() => setWizard({ editId: c.id })}
               onRemove={() => setRemoving(c.id)}

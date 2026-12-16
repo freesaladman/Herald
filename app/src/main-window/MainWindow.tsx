@@ -73,22 +73,43 @@ export function MainWindow() {
 
   return (
     <div className="settings main-window" data-testid="main-window">
-      <div className="row" role="tablist" aria-label="Sections">
-        {SECTIONS.map((s) => (
-          <button
-            key={s}
-            type="button"
-            role="tab"
-            id={`tab-${s}`}
-            aria-controls={`panel-${s}`}
-            aria-selected={s === nav.section}
-            className={s === nav.section ? "btn-outline" : "btn btn-ghost"}
-            onClick={() => select(s)}
-          >
-            {s}
-          </button>
-        ))}
-      </div>
+      <header className="main-nav">
+        <div className="main-tabs" role="tablist" aria-label="Sections">
+          {SECTIONS.map((s) => (
+            <button
+              key={s}
+              type="button"
+              role="tab"
+              id={`tab-${s}`}
+              aria-controls={`panel-${s}`}
+              aria-selected={s === nav.section}
+              className="main-tab"
+              onClick={() => select(s)}
+            >
+              {s}
+            </button>
+          ))}
+        </div>
+        <div className="health-strip" role="group" aria-label="Connection health">
+          {(ui?.connections ?? []).map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              className="health-dot"
+              data-auth={c.authState}
+              aria-label={`${c.id}: ${c.authState}`}
+              onClick={() =>
+                setTarget({
+                  nav: { section: "settings", connection: c.id },
+                  key: key + 1,
+                })
+              }
+            >
+              <span aria-hidden="true">●</span> {c.id}
+            </button>
+          ))}
+        </div>
+      </header>
       {nav.section === "events" && (
         <div key={key} role="tabpanel" id="panel-events" aria-labelledby="tab-events" className="main-panel">
           <EventsView initialConnection={nav.connection} />

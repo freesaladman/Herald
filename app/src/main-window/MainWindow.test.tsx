@@ -56,9 +56,29 @@ describe("parseMainHash", () => {
 });
 
 describe("MainWindow", () => {
+  it("health strip shows each connection's auth state and opens its settings", async () => {
+    ui.connections.push({ ...ui.connections[0], id: "contoso", authState: "invalid" });
+    try {
+      setup("#/main");
+      const a = await screen.findByRole("button", { name: "conn-a: ok" });
+      const c = screen.getByRole("button", { name: "contoso: invalid" });
+      expect(a.getAttribute("data-auth")).toBe("ok");
+      expect(c.getAttribute("data-auth")).toBe("invalid");
+      await userEvent.click(c);
+      expect(
+        screen
+          .getByRole("tab", { name: "settings" })
+          .getAttribute("aria-selected"),
+      ).toBe("true");
+      expect(await screen.findByText("contoso", { selector: "strong" })).toBeTruthy();
+    } finally {
+      ui.connections.pop();
+    }
+  });
+
   it("opens the tab named in the hash", async () => {
     setup("#/main?section=hooks");
-    expect(screen.getByRole("heading", { name: "hooks" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /hooks/ })).toBeTruthy();
     expect(
       screen.getByRole("tab", { name: "hooks" }).getAttribute("aria-selected"),
     ).toBe("true");

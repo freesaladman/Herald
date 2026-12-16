@@ -1,12 +1,16 @@
 import { useEffect, useId, useRef, useState } from "react";
 import {
   ApiError,
+  distinctValues,
   getHookToml,
+  previewHookMatches,
   saveHook,
   saveHookToml,
   type HookConfig,
+  type HookMatchPreview,
   type MatchValue,
   type RunSpec,
+  type ValueCount,
 } from "../api";
 
 const OSES = ["default", "windows", "macos", "linux"] as const;
@@ -33,6 +37,7 @@ export const NEW_HOOK: HookConfig = {
 interface Form {
   name: string;
   on: string[];
+  onDraft: string;
   action: "none" | "open-url";
   run: Record<Os, string[]>;
   match: Array<{ key: string; values: string[]; emptyList?: boolean; kept?: number }>;
@@ -53,6 +58,7 @@ function toForm(h: HookConfig): Form {
   return {
     name: h.name,
     on: [...h.on],
+    onDraft: "",
     action: h.action === "open-url" ? "open-url" : "none",
     run,
     match: Object.entries(h.match ?? {}).map(([key, v]) => ({
@@ -75,6 +81,34 @@ function toForm(h: HookConfig): Form {
 
 function clean(list: string[]): string[] {
   return list.map((s) => s.trim()).filter((s) => s !== "");
+}
+
+// Splits on commas outside {...} so globset alternation like pr.{opened,closed} survives.
+function splitTop(text: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let cur = "";
+  for (const ch of text) {
+    if (ch === "{") depth++;
+    else if (ch === "}" && depth > 0) depth--;
+    if (ch === "," && depth === 0) {
+      parts.push(cur);
+      cur = "";
+    } else cur += ch;
+  }
+  parts.push(cur);
+  return parts;
+}
+
+// Commas separate globs in the add box; blanks and repeats are dropped.
+function mergeOn(list: string[], draft: string): string[] {
+  const out = clean(list);
+  for (const t of clean(splitTop(draft))) if (!out.includes(t)) out.push(t);
+  return out;
+}
+
+function osOpenFor(h: HookConfig | null): boolean {
+  return OSES.some((os) => os !== "default" && (h?.run?.[os]?.length ?? 0) > 0);
 }
 
 function isCount(s: string): boolean {
@@ -109,7 +143,7 @@ function toHook(f: Form): HookConfig {
   return {
     name: f.name.trim(),
     enabled: f.enabled,
-    on: clean(f.on),
+    on: mergeOn(f.on, f.onDraft),
     action: f.action === "open-url" ? "open-url" : null,
     run,
     match,
@@ -158,6 +192,62 @@ export function hookToToml(h: HookConfig): string {
   return out.join("\n") + "\n";
 }
 
+const PREVIEW_DEBOUNCE_MS = 400;
+
+// key ties a result to the draft it was computed for; a mismatch means loading.
+type Preview =
+  | { state: "loading" }
+  | { state: "error"; key: string; text: string }
+  | { state: "ok"; key: string; data: HookMatchPreview };
+
+function localTime(utc: string): string {
+  const d = new Date(utc);
+  return Number.isNaN(d.getTime()) ? utc : d.toLocaleString();
+}
+
+function PreviewPanel({ hasOn, preview }: { hasOn: boolean; preview: Preview }) {
+  let body;
+  if (!hasOn) body = <div className="muted">Add an event type to preview matches.</div>;
+  else if (preview.state === "error")
+    body = (
+      <div className="detail-error" role="alert">
+        {preview.text}
+      </div>
+    );
+  else if (preview.state === "ok" && !Array.isArray(preview.data?.matches))
+    body = (
+      <div className="detail-error" role="alert">
+        Unexpected preview response.
+      </div>
+    );
+  else if (preview.state !== "ok") body = <div className="muted">checking...</div>;
+  else if (preview.data.matches.length === 0)
+    body = <div className="muted">nothing in the last 24h</div>;
+  else {
+    const { matches, truncated, scanned } = preview.data;
+    const noun = matches.length === 1 && !truncated ? "event" : "events";
+    body = (
+      <>
+        <div>{`${matches.length}${truncated ? "+" : ""} ${noun}`}</div>
+        <ul className="preview-list">
+          {matches.map((e) => (
+            <li key={e.id}>
+              <span className="muted">{localTime(e.occurredUtc)}</span> {e.title}
+            </li>
+          ))}
+        </ul>
+        {truncated && <div className="muted">{`+ more (scanned ${scanned})`}</div>}
+      </>
+    );
+  }
+  return (
+    <section className="editor-section" aria-label="Would have fired today">
+      <h3 className="editor-heading">WOULD HAVE FIRED TODAY</h3>
+      {body}
+    </section>
+  );
+}
+
 function message(e: unknown): string {
   return e instanceof ApiError || e instanceof Error ? e.message : String(e);
 }
@@ -204,20 +294,72 @@ function ListEditor({
   );
 }
 
+function ChipInput({
+  values,
+  draft,
+  onDraft,
+  onChange,
+}: {
+  values: string[];
+  draft: string;
+  onDraft: (v: string) => void;
+  onChange: (v: string[]) => void;
+}) {
+  const add = () => {
+    onChange(mergeOn(values, draft));
+    onDraft("");
+  };
+  return (
+    <div className="chip-input">
+      {values.map((v, i) => (
+        <span key={i} className="chip">
+          {v}
+          <button
+            type="button"
+            className="chip-x"
+            aria-label={`Remove ${v}`}
+            onClick={() => onChange(values.filter((_, j) => j !== i))}
+          >
+            ×
+          </button>
+        </span>
+      ))}
+      <input
+        aria-label="Add event type"
+        placeholder="pr.*, run.failed"
+        value={draft}
+        onChange={(e) => onDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            add();
+          }
+        }}
+      />
+      <button type="button" className="btn btn-ghost" aria-label="Add event type entry" onClick={add}>
+        add
+      </button>
+    </div>
+  );
+}
+
 function Check({
   label,
   checked,
   onChange,
+  disabled,
 }: {
   label: string;
   checked: boolean;
   onChange: (v: boolean) => void;
+  disabled?: boolean;
 }) {
   return (
     <label className="editor-check">
       <input
         type="checkbox"
         checked={checked}
+        disabled={disabled}
         onChange={(e) => onChange(e.target.checked)}
       />
       {label}
@@ -287,8 +429,11 @@ export function HookEditor({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [advOpen, setAdvOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [osOpen, setOsOpen] = useState(() => osOpenFor(original));
   const [pending, setPending] = useState<Pending>(null);
+  const [preview, setPreview] = useState<Preview>({ state: "loading" });
+  const [seen, setSeen] = useState<ValueCount[]>([]);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -304,7 +449,50 @@ export function HookEditor({
   const debounceBad = !isCount(form.debounce_secs);
   const formDirty = JSON.stringify(toHook(form)) !== initial;
   const tomlDirty = toml !== tomlLoaded;
+  const built = toHook(form);
+  const hasCommand = Object.values(built.run ?? {}).some((a) => (a[0] ?? "").trim() !== "");
+  const canSave =
+    built.name !== "" && built.on.length > 0 && (form.action === "open-url" || hasCommand);
+  const osHasEntries = OSES.some((os) => os !== "default" && form.run[os].length > 0);
+  const missing = [
+    built.name === "" && "name",
+    built.on.length === 0 && "event type",
+    form.action !== "open-url" && !hasCommand && "command",
+  ].filter(Boolean);
+  const draftKey = JSON.stringify(built);
+  const hasOn = built.on.length > 0;
+  const previewOn = view === "form" && hasOn;
   const dirty = view === "form" ? formDirty : tomlDirty;
+
+  useEffect(() => {
+    let live = true;
+    distinctValues(null, "type", 20)
+      .then((v) => {
+        if (live && Array.isArray(v)) setSeen(v);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!previewOn) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      previewHookMatches(JSON.parse(draftKey) as HookConfig, 24, 20)
+        .then((data) => {
+          if (live) setPreview({ state: "ok", key: draftKey, data });
+        })
+        .catch((e) => {
+          if (live) setPreview({ state: "error", key: draftKey, text: message(e) });
+        });
+    }, PREVIEW_DEBOUNCE_MS);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [draftKey, previewOn]);
 
   const requestClose = () => {
     if (dirty) setPending("close");
@@ -353,6 +541,7 @@ export function HookEditor({
     setPending(null);
     if (view === "form") {
       setForm(toForm(original ?? NEW_HOOK));
+      setOsOpen(osOpenFor(original));
       void enterToml();
     } else {
       setToml(tomlLoaded);
@@ -415,134 +604,203 @@ export function HookEditor({
           onChange={(e) => setToml(e.target.value)}
         />
       ) : (
+        <div className="editor-cols">
         <div className="editor-form">
-          <label htmlFor={id("name")}>Name</label>
-          <input
-            id={id("name")}
-            value={form.name}
-            onChange={(e) => set("name", e.target.value)}
-          />
+          <div className="editor-row-grid">
+            <label htmlFor={id("name")} className="editor-key">
+              Name
+            </label>
+            <input
+              id={id("name")}
+              placeholder="[[hook]] name"
+              value={form.name}
+              onChange={(e) => set("name", e.target.value)}
+            />
+          </div>
 
-          <div className="editor-label">On (event type globs)</div>
-          <ListEditor label="On glob" values={form.on} onChange={(v) => set("on", v)} />
+          <section className="editor-section" aria-label="When">
+            <h3 className="editor-heading">WHEN</h3>
+            <div className="editor-row-grid">
+              <div className="editor-key">event type</div>
+              <ChipInput
+                values={form.on}
+                draft={form.onDraft}
+                onDraft={(v) => set("onDraft", v)}
+                onChange={(v) => set("on", v)}
+              />
+            </div>
+            {seen.some((s) => !built.on.includes(s.value)) && (
+              <div className="seen-chips" role="group" aria-label="Seen today">
+                <span className="muted">seen today:</span>
+                {seen
+                  .filter((s) => !built.on.includes(s.value))
+                  .map((s) => (
+                    <button
+                      key={s.value}
+                      type="button"
+                      className="chip seen-chip"
+                      onClick={() => set("on", mergeOn(form.on, s.value))}
+                    >
+                      {`${s.value} (${s.count})`}
+                    </button>
+                  ))}
+              </div>
+            )}
+          </section>
 
-          <label htmlFor={id("action")}>Action</label>
-          <select
-            id={id("action")}
-            value={form.action}
-            onChange={(e) =>
-              set("action", e.target.value === "open-url" ? "open-url" : "none")
-            }
-          >
-            <option value="none">none (run a command)</option>
-            <option value="open-url">open-url</option>
-          </select>
-
-          {form.action === "none" &&
-            OSES.map((os) => (
-              <div key={os}>
-                <div className="editor-label">{`Command (${os})`}</div>
+          <section className="editor-section" aria-label="Only if">
+            <h3 className="editor-heading">ONLY IF</h3>
+            <div className="editor-label">Match (key to value or values)</div>
+            {form.match.map((m, i) => (
+              <div key={i} className="editor-match">
+                <div className="editor-row">
+                  <input
+                    aria-label={`Match key ${i + 1}`}
+                    value={m.key}
+                    onChange={(e) =>
+                      set(
+                        "match",
+                        form.match.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)),
+                      )
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    aria-label={`Remove match ${i + 1}`}
+                    onClick={() => set("match", form.match.filter((_, j) => j !== i))}
+                  >
+                    Remove
+                  </button>
+                </div>
                 <ListEditor
-                  label={`Argument ${os}`}
-                  values={form.run[os]}
-                  onChange={(v) => set("run", { ...form.run, [os]: v })}
+                  label={`Match value ${i + 1}`}
+                  values={m.values}
+                  onChange={(v) =>
+                    set(
+                      "match",
+                      form.match.map((x, j) => (j === i ? { ...x, values: v } : x)),
+                    )
+                  }
                 />
               </div>
             ))}
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => set("match", [...form.match, { key: "", values: [""] }])}
+            >
+              Add match
+            </button>
+          </section>
 
-          <div className="editor-label">Match (key to value or values)</div>
-          {form.match.map((m, i) => (
-            <div key={i} className="editor-match">
-              <div className="editor-row">
+          <section className="editor-section" aria-label="Do">
+            <h3 className="editor-heading">DO</h3>
+            <div className="editor-row-grid">
+              <label htmlFor={id("action")} className="editor-key">
+                Action
+              </label>
+              <select
+                id={id("action")}
+                value={form.action}
+                onChange={(e) =>
+                  set("action", e.target.value === "open-url" ? "open-url" : "none")
+                }
+              >
+                <option value="none">run a command</option>
+                <option value="open-url">open link</option>
+              </select>
+            </div>
+
+            {form.action === "none" && (
+              <>
+                <div className="editor-row-grid">
+                  <div className="editor-key">{`Command (default)`}</div>
+                  <ListEditor
+                    label="Argument default"
+                    values={form.run.default}
+                    onChange={(v) => set("run", { ...form.run, default: v })}
+                  />
+                </div>
+                <Check
+                  label="Per-OS overrides"
+                  checked={osOpen || osHasEntries}
+                  disabled={osHasEntries}
+                  onChange={(v) => setOsOpen(v)}
+                />
+                {(osOpen || osHasEntries) &&
+                  OSES.filter((os) => os !== "default").map((os) => (
+                    <div key={os} className="editor-row-grid">
+                      <div className="editor-key">{`Command (${os})`}</div>
+                      <ListEditor
+                        label={`Argument ${os}`}
+                        values={form.run[os]}
+                        onChange={(v) => set("run", { ...form.run, [os]: v })}
+                      />
+                    </div>
+                  ))}
+              </>
+            )}
+          </section>
+
+          <details
+            className="editor-advanced"
+            open={timeoutBad || debounceBad || moreOpen}
+            onToggle={(e) => setMoreOpen(e.currentTarget.open)}
+          >
+            <summary>more</summary>
+            <div className="editor-row-grid">
+              <label htmlFor={id("cwd")} className="editor-key">
+                Working directory
+              </label>
+              <input
+                id={id("cwd")}
+                value={form.cwd}
+                onChange={(e) => set("cwd", e.target.value)}
+              />
+            </div>
+
+            <div className="editor-label">Environment</div>
+            {form.env.map((v, i) => (
+              <div key={i} className="editor-row">
                 <input
-                  aria-label={`Match key ${i + 1}`}
-                  value={m.key}
+                  aria-label={`Env name ${i + 1}`}
+                  value={v.key}
                   onChange={(e) =>
                     set(
-                      "match",
-                      form.match.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)),
+                      "env",
+                      form.env.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)),
+                    )
+                  }
+                />
+                <input
+                  aria-label={`Env value ${i + 1}`}
+                  value={v.value}
+                  onChange={(e) =>
+                    set(
+                      "env",
+                      form.env.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)),
                     )
                   }
                 />
                 <button
                   type="button"
                   className="btn btn-ghost"
-                  aria-label={`Remove match ${i + 1}`}
-                  onClick={() => set("match", form.match.filter((_, j) => j !== i))}
+                  aria-label={`Remove env ${i + 1}`}
+                  onClick={() => set("env", form.env.filter((_, j) => j !== i))}
                 >
                   Remove
                 </button>
               </div>
-              <ListEditor
-                label={`Match value ${i + 1}`}
-                values={m.values}
-                onChange={(v) =>
-                  set(
-                    "match",
-                    form.match.map((x, j) => (j === i ? { ...x, values: v } : x)),
-                  )
-                }
-              />
-            </div>
-          ))}
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={() => set("match", [...form.match, { key: "", values: [""] }])}
-          >
-            Add match
-          </button>
+            ))}
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => set("env", [...form.env, { key: "", value: "" }])}
+            >
+              Add env
+            </button>
 
-          <label htmlFor={id("cwd")}>Working directory</label>
-          <input
-            id={id("cwd")}
-            value={form.cwd}
-            onChange={(e) => set("cwd", e.target.value)}
-          />
-
-          <div className="editor-label">Environment</div>
-          {form.env.map((v, i) => (
-            <div key={i} className="editor-row">
-              <input
-                aria-label={`Env name ${i + 1}`}
-                value={v.key}
-                onChange={(e) =>
-                  set(
-                    "env",
-                    form.env.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)),
-                  )
-                }
-              />
-              <input
-                aria-label={`Env value ${i + 1}`}
-                value={v.value}
-                onChange={(e) =>
-                  set(
-                    "env",
-                    form.env.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)),
-                  )
-                }
-              />
-              <button
-                type="button"
-                className="btn btn-ghost"
-                aria-label={`Remove env ${i + 1}`}
-                onClick={() => set("env", form.env.filter((_, j) => j !== i))}
-              >
-                Remove
-              </button>
-            </div>
-          ))}
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={() => set("env", [...form.env, { key: "", value: "" }])}
-          >
-            Add env
-          </button>
-
-          <details className="editor-advanced" open={timeoutBad || debounceBad || advOpen} onToggle={(e) => setAdvOpen(e.currentTarget.open)}>
-            <summary>Advanced</summary>
             <Check label="Enabled" checked={form.enabled} onChange={(v) => set("enabled", v)} />
             <Check label="Catch up" checked={form.catch_up} onChange={(v) => set("catch_up", v)} />
             <Check
@@ -556,33 +814,52 @@ export function HookEditor({
               onChange={(v) => set("include_test", v)}
             />
             <Check label="Detached" checked={form.detached} onChange={(v) => set("detached", v)} />
-            <label htmlFor={id("timeout")}>Timeout (seconds)</label>
-            <input
-              id={id("timeout")}
-              inputMode="numeric"
-              aria-invalid={timeoutBad}
-              value={form.timeout_secs}
-              onChange={(e) => set("timeout_secs", e.target.value)}
-            />
+            <div className="editor-row-grid">
+              <label htmlFor={id("timeout")} className="editor-key">
+                Timeout (seconds)
+              </label>
+              <input
+                id={id("timeout")}
+                inputMode="numeric"
+                aria-invalid={timeoutBad}
+                value={form.timeout_secs}
+                onChange={(e) => set("timeout_secs", e.target.value)}
+              />
+            </div>
             {timeoutBad && (
               <div className="detail-error" role="alert">
                 Enter a whole number of seconds, 0 or more.
               </div>
             )}
-            <label htmlFor={id("debounce")}>Debounce (seconds)</label>
-            <input
-              id={id("debounce")}
-              inputMode="numeric"
-              aria-invalid={debounceBad}
-              value={form.debounce_secs}
-              onChange={(e) => set("debounce_secs", e.target.value)}
-            />
+            <div className="editor-row-grid">
+              <label htmlFor={id("debounce")} className="editor-key">
+                Debounce (seconds)
+              </label>
+              <input
+                id={id("debounce")}
+                inputMode="numeric"
+                aria-invalid={debounceBad}
+                value={form.debounce_secs}
+                onChange={(e) => set("debounce_secs", e.target.value)}
+              />
+            </div>
             {debounceBad && (
               <div className="detail-error" role="alert">
                 Enter a whole number of seconds, 0 or more.
               </div>
             )}
           </details>
+        </div>
+        <aside className="editor-side">
+          <PreviewPanel
+            hasOn={hasOn}
+            preview={preview.state !== "loading" && preview.key === draftKey ? preview : { state: "loading" }}
+          />
+          <section className="editor-section" aria-label="Writes to config.toml">
+            <h3 className="editor-heading">WRITES TO config.toml</h3>
+            <pre className="editor-toml-preview">{hookToToml(built)}</pre>
+          </section>
+        </aside>
         </div>
       )}
 
@@ -606,13 +883,21 @@ export function HookEditor({
         <button
           type="button"
           className="btn"
-          disabled={saving || loading || (view === "form" && (timeoutBad || debounceBad))}
+          disabled={
+            saving || loading || (view === "form" && (timeoutBad || debounceBad || !canSave))
+          }
+          aria-describedby={view === "form" && !canSave ? id("needs") : undefined}
           onClick={() => void save()}
         >
-          Save
+          save hook
         </button>
+        {view === "form" && !canSave && (
+          <span id={id("needs")} className="muted">
+            {`needs: ${missing.join(", ")}`}
+          </span>
+        )}
         <button type="button" className="btn btn-ghost" onClick={requestClose}>
-          Cancel
+          cancel
         </button>
       </div>
     </div>

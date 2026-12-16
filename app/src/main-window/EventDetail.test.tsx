@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import type { Event, HookExplain, HookRunRecord } from "../api";
+import type { Event, HookExplain, HookRunRecord, SubjectGroup } from "../api";
 import { EventDetail } from "./EventDetail";
 
 const event = {
@@ -71,7 +71,12 @@ function setup(
   return Object.assign(calls, { runArgs, view });
 }
 
+function openSection(user: ReturnType<typeof userEvent.setup>, name: string) {
+  return user.click(screen.getByRole("button", { name: new RegExp(name) }));
+}
+
 afterEach(() => {
+  localStorage.clear();
   cleanup();
   clearMocks();
 });
@@ -105,7 +110,10 @@ describe("EventDetail", () => {
   });
 
   it("shows raw JSON as text and the dry run", async () => {
+    const user = userEvent.setup();
     setup();
+    await openSection(user, "dry run");
+    await openSection(user, "raw json");
     expect(await screen.findByText("type matches")).toBeTruthy();
     expect(screen.getByText(/"subjectKey": "pr:1"/)).toBeTruthy();
     expect(screen.getByText(/echo\s+hello world/)).toBeTruthy();
@@ -114,6 +122,7 @@ describe("EventDetail", () => {
   it("confirms with the exact argv, runs, and shows the result", async () => {
     const user = userEvent.setup();
     const calls = setup();
+    await openSection(user, "dry run");
     await user.click(await screen.findByRole("button", { name: "Run now notify" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/echo\s+hello world/)).toBeTruthy();
@@ -125,6 +134,7 @@ describe("EventDetail", () => {
     expect(calls.runArgs).toEqual([{ name: "notify", eventId: "e1" }]);
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Run now notify" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await openSection(user, "hook runs");
     expect(screen.getAllByText(/exit 3/).length).toBeGreaterThan(1);
     expect(screen.getAllByText("bad thing").length).toBeGreaterThan(1);
   });
@@ -144,6 +154,7 @@ describe("EventDetail", () => {
       return null;
     });
     render(<EventDetail event={event} onClose={() => {}} />);
+    await openSection(user, "hook runs");
     expect(await screen.findByText(/h100/)).toBeTruthy();
     expect(queries[0]).toMatchObject({ eventId: "e1", limit: 20 });
     expect(screen.queryByText(/h80/)).toBeNull();
@@ -156,6 +167,7 @@ describe("EventDetail", () => {
   it("cancels on Escape without running", async () => {
     const user = userEvent.setup();
     const calls = setup();
+    await openSection(user, "dry run");
     await user.click(await screen.findByRole("button", { name: "Run now notify" }));
     await screen.findByRole("dialog");
     await user.keyboard("{Escape}");
@@ -170,6 +182,7 @@ describe("EventDetail", () => {
       release = r;
     });
     const calls = setup({ previewGate });
+    await openSection(user, "dry run");
     await user.click(await screen.findByRole("button", { name: "Run now notify" }));
     calls.view.rerender(<EventDetail event={{ ...event, id: "e2" }} onClose={() => {}} />);
     release();
@@ -181,6 +194,7 @@ describe("EventDetail", () => {
   it("does not offer Run when the preview has an error", async () => {
     const user = userEvent.setup();
     setup({ preview: { error: "no such hook" } });
+    await openSection(user, "dry run");
     await user.click(await screen.findByRole("button", { name: "Run now notify" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("no such hook")).toBeTruthy();
@@ -190,9 +204,112 @@ describe("EventDetail", () => {
   it("shows the run error from the backend", async () => {
     const user = userEvent.setup();
     setup({ runFails: true });
+    await openSection(user, "dry run");
     await user.click(await screen.findByRole("button", { name: "Run now notify" }));
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: "Run" }));
     expect(await screen.findByText("AlreadyRunning")).toBeTruthy();
+  });
+
+  describe("group panel", () => {
+    const latestRow = (id: string, title: string) => ({ ...event, id, title });
+    const group = {
+      subjectKey: "pr:1",
+      count: 3,
+      unviewed: 2,
+      firstUtc: "2026-12-01T09:00:00Z",
+      lastUtc: "2026-12-01T10:00:00Z",
+      maxSeq: 3,
+      latest: event,
+    } as unknown as SubjectGroup;
+
+    function groupSetup(g: SubjectGroup, connection: string | null = "conn-g", pages?: unknown[][]) {
+      const queries: Array<Record<string, unknown>> = [];
+      const marked: unknown[] = [];
+      mockIPC(async (cmd, args) => {
+        if (cmd === "query_events") {
+          const a = args as { query: Record<string, unknown>; limit: number };
+          queries.push(a as unknown as Record<string, unknown>);
+          if (a.query.unviewedOnly && pages) return pages.shift() ?? [];
+          if (a.query.unviewedOnly) return [latestRow("u1", "A"), latestRow("u2", "B")];
+          return [latestRow("n2", "Newest one"), latestRow("n1", "Older one")];
+        }
+        if (cmd === "mark_viewed") {
+          marked.push(args);
+          return null;
+        }
+        if (cmd === "list_hook_runs" || cmd === "explain_hooks") return [];
+        return null;
+      });
+      render(<EventDetail event={event} group={g} connection={connection} onClose={() => {}} />);
+      return { queries, marked };
+    }
+
+    it("marks the group's unviewed events viewed, then hides the button", async () => {
+      const user = userEvent.setup();
+      const { queries, marked } = groupSetup(group);
+      await user.click(await screen.findByRole("button", { name: "mark viewed" }));
+      await waitFor(() => expect(marked).toEqual([{ ids: ["u1", "u2"] }]));
+      expect(queries).toContainEqual({
+        query: { connection: "conn-g", subjectKey: "pr:1", unviewedOnly: true },
+        before: null,
+        limit: 500,
+      });
+      expect(screen.queryByRole("button", { name: "mark viewed" })).toBeNull();
+    });
+
+    it("pages mark viewed until a short page", async () => {
+      const user = userEvent.setup();
+      const full = Array.from({ length: 500 }, (_, i) => latestRow(`f${i}`, "x"));
+      const { marked } = groupSetup(group, "conn-g", [full, [latestRow("last", "y")]]);
+      await user.click(await screen.findByRole("button", { name: "mark viewed" }));
+      await waitFor(() => expect(marked).toHaveLength(2));
+      expect((marked[0] as { ids: string[] }).ids).toHaveLength(500);
+      expect(marked[1]).toEqual({ ids: ["last"] });
+    });
+
+    it("sends no connection filter in the all view", async () => {
+      const user = userEvent.setup();
+      const { queries, marked } = groupSetup(group, null);
+      await user.click(await screen.findByRole("button", { name: "mark viewed" }));
+      await waitFor(() => expect(marked).toHaveLength(1));
+      expect(queries.length).toBeGreaterThan(1);
+      for (const q of queries) {
+        expect(q).toHaveProperty("query.subjectKey", "pr:1");
+        expect(q).not.toHaveProperty("query.connection");
+      }
+    });
+
+    it("hides mark viewed when the group has nothing unviewed", async () => {
+      groupSetup({ ...group, unviewed: 0 });
+      await screen.findByText("Newest one");
+      expect(screen.queryByRole("button", { name: "mark viewed" })).toBeNull();
+    });
+
+    it("lists the latest events of the group, newest first", async () => {
+      const { queries } = groupSetup(group);
+      const list = await screen.findByLabelText("Latest in this group");
+      const items = within(list).getAllByRole("listitem");
+      expect(items[0].textContent).toContain("Newest one");
+      expect(items[1].textContent).toContain("Older one");
+      expect(queries[0]).toMatchObject({
+        query: { connection: "conn-g", subjectKey: "pr:1" },
+        limit: 10,
+      });
+    });
+  });
+
+  it("keeps sections closed by default and remembers opening in localStorage", async () => {
+    const user = userEvent.setup();
+    setup();
+    expect(screen.queryByText(/"subjectKey": "pr:1"/)).toBeNull();
+    const head = screen.getByRole("button", { name: /raw json/ });
+    expect(head.getAttribute("aria-expanded")).toBe("false");
+    await user.click(head);
+    expect(screen.getByText(/"subjectKey": "pr:1"/)).toBeTruthy();
+    expect(localStorage.getItem("herald.detail.rawJson")).toBe("1");
+    cleanup();
+    render(<EventDetail event={event} onClose={() => {}} />);
+    expect(screen.getByText(/"subjectKey": "pr:1"/)).toBeTruthy();
   });
 });

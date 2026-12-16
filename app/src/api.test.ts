@@ -37,6 +37,25 @@ describe("command wrappers", () => {
       "query_events",
       { query: {}, before: { occurredUtc: "2026-12-01T10:00:00Z", seq: 5 }, limit: 50 },
     ],
+    [
+      "listHookLastRuns",
+      () => api.listHookLastRuns(),
+      "list_hook_last_runs",
+      undefined,
+    ],
+    [
+      "previewHookMatches",
+      () => api.previewHookMatches({ name: "h" } as api.HookConfig, 24, 20),
+      "preview_hook_matches",
+      { hook: { name: "h" }, sinceHours: 24, limit: 20 },
+    ],
+    [
+      "lastHookMatch",
+      () => api.lastHookMatch("h", 168),
+      "last_hook_match",
+      { name: "h", sinceHours: 168 },
+    ],
+    ["openConfigFile", () => api.openConfigFile(), "open_config_file", undefined],
     ["getUiState", () => api.getUiState(), "get_ui_state", undefined],
     ["setPinned", () => api.setPinned(true), "set_pinned", { pinned: true }],
     [

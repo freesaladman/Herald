@@ -47,7 +47,6 @@ export function SettingsView({
           <ThemeSetting />
         </section>
         <section id="settings-connections" className="settings-section">
-          <h2 className="section-label"># connections</h2>
           <Connections
             connections={connections}
             secretsNative={secretsNative}

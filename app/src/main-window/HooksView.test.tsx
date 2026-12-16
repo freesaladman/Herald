@@ -409,8 +409,8 @@ describe("HooksView test link", () => {
       if (cmd === "list_hook_last_runs" || cmd === "list_hook_runs") return [];
       return null;
     });
-    render(<HooksView />);
-    return calls;
+    const view = render(<HooksView />);
+    return Object.assign(calls, { view });
   }
   const count = (calls: Array<{ cmd: string }>, cmd: string) =>
     calls.filter((c) => c.cmd === cmd).length;
@@ -450,6 +450,19 @@ describe("HooksView test link", () => {
       expect(count(calls, "list_hook_last_runs")).toBeGreaterThan(lastBefore);
       expect(count(calls, "list_hook_runs")).toBeGreaterThan(runsBefore);
     });
+  });
+
+  it("keeps an open test confirm across equal configErrors, clears it on a change", async () => {
+    const user = userEvent.setup();
+    const calls = testSetup();
+    const err = { path: "hooks[2]", message: "bad glob" };
+    calls.view.rerender(<HooksView configErrors={[err]} />);
+    await user.click(await screen.findByRole("button", { name: "Test notify" }));
+    await screen.findByRole("dialog");
+    calls.view.rerender(<HooksView configErrors={[{ ...err }]} />);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    calls.view.rerender(<HooksView configErrors={[{ ...err, message: "other" }]} />);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("cancel does not run and returns focus to the link", async () => {

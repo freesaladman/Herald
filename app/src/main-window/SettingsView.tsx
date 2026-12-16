@@ -43,7 +43,7 @@ export function SettingsView({
       </nav>
       <div className="settings-main">
         <section id="settings-general" className="settings-section">
-          <h2 className="section-label"># general</h2>
+          <h2 className="section-label">general</h2>
           <ThemeSetting />
         </section>
         <section id="settings-connections" className="settings-section">

@@ -630,8 +630,8 @@ export function HookEditor({
               />
             </div>
             {seen.some((s) => !built.on.includes(s.value)) && (
-              <div className="seen-chips" role="group" aria-label="Seen today">
-                <span className="muted">seen today:</span>
+              <div className="seen-chips" role="group" aria-label="Common event types">
+                <span className="muted">common:</span>
                 {seen
                   .filter((s) => !built.on.includes(s.value))
                   .map((s) => (

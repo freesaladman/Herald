@@ -362,8 +362,13 @@ export function HooksView({
     if (alive.current) setWrites((k) => k + 1);
   }, [loadLast, resetTest]);
 
+  // Content key: unrelated ui-state emits carry a fresh but equal array.
+  const errorsKey = JSON.stringify(configErrors);
   useEffect(() => {
     testSeq.current += 1;
+  }, [errorsKey]);
+
+  useEffect(() => {
     listHooks()
       .then((h) => alive.current && setHooks(h ?? []))
       .catch((e) => alive.current && setError(message(e)));
@@ -375,10 +380,10 @@ export function HooksView({
       .catch(() => undefined);
   }, [configErrors]);
 
-  // A new configErrors array means a backend reload: drop any test in flight.
-  const [seenErrors, setSeenErrors] = useState(configErrors);
-  if (seenErrors !== configErrors) {
-    setSeenErrors(configErrors);
+  // Reset the test when the config errors change (run_hook_now resolves the hook by name at run time).
+  const [seenErrors, setSeenErrors] = useState(errorsKey);
+  if (seenErrors !== errorsKey) {
+    setSeenErrors(errorsKey);
     setTest(null);
     setTesting(false);
   }

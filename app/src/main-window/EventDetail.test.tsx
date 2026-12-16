@@ -241,8 +241,10 @@ describe("EventDetail", () => {
         if (cmd === "list_hook_runs" || cmd === "explain_hooks") return [];
         return null;
       });
-      render(<EventDetail event={event} group={g} connection={connection} onClose={() => {}} />);
-      return { queries, marked };
+      const view = render(
+        <EventDetail event={event} group={g} connection={connection} onClose={() => {}} />,
+      );
+      return { queries, marked, view };
     }
 
     it("marks the group's unviewed events viewed, then hides the button", async () => {
@@ -266,6 +268,27 @@ describe("EventDetail", () => {
       await waitFor(() => expect(marked).toHaveLength(2));
       expect((marked[0] as { ids: string[] }).ids).toHaveLength(500);
       expect(marked[1]).toEqual({ ids: ["last"] });
+    });
+
+    it("keeps the button and says more remain when the page cap is hit", async () => {
+      const user = userEvent.setup();
+      const full = () => Array.from({ length: 500 }, (_, i) => latestRow(`f${i}`, "x"));
+      const { marked } = groupSetup(group, "conn-g", Array.from({ length: 20 }, full));
+      await user.click(await screen.findByRole("button", { name: "mark viewed" }));
+      await waitFor(() => expect(marked).toHaveLength(20));
+      expect(await screen.findByText("more remain, click again")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "mark viewed" })).toBeTruthy();
+    });
+
+    it("shows the button again when the group gains unviewed events after marking", async () => {
+      const user = userEvent.setup();
+      const { marked, view } = groupSetup(group);
+      await user.click(await screen.findByRole("button", { name: "mark viewed" }));
+      await waitFor(() => expect(marked).toHaveLength(1));
+      await waitFor(() => expect(screen.queryByRole("button", { name: "mark viewed" })).toBeNull());
+      const next = { ...group, maxSeq: 4, unviewed: 1 } as SubjectGroup;
+      view.rerender(<EventDetail event={event} group={next} connection="conn-g" onClose={() => {}} />);
+      expect(await screen.findByRole("button", { name: "mark viewed" })).toBeTruthy();
     });
 
     it("sends no connection filter in the all view", async () => {

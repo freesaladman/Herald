@@ -435,7 +435,7 @@ describe("HookEditor", () => {
       expect(pre?.textContent).toContain(`name = "notify2"`);
     });
 
-    it("fetches seen-today chips once, adds on click and hides present ones", async () => {
+    it("fetches common-type chips once, adds on click and hides present ones", async () => {
       const user = userEvent.setup();
       const { calls } = setup(existing, {
         seen: [

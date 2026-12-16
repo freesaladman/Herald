@@ -114,14 +114,14 @@ fn clamp_hours(hours: u32) -> i64 {
 }
 
 /// Walks stored events newest first, collecting up to `limit` matches of `hook`. Truncated when a
-/// cap (`limit` or `max_scanned`) stopped the scan with events possibly left.
+/// cap (`limit`, or `max_scanned` when set) stopped the scan with events possibly left.
 async fn scan_matches(
     store: &dyn Store,
     hook: &HookConfig,
     after: DateTime<Utc>,
     limit: u32,
     page_size: u32,
-    max_scanned: u32,
+    max_scanned: Option<u32>,
 ) -> Result<HookMatchPreview, String> {
     let gate = HookGate::new(hook);
     let query = EventQuery {
@@ -133,6 +133,7 @@ async fn scan_matches(
         scanned: 0,
         truncated: false,
     };
+    let max_scanned = max_scanned.unwrap_or(u32::MAX);
     let mut cursor: Option<EventCursor> = None;
     while out.scanned < max_scanned {
         let want = page_size.min(max_scanned - out.scanned);
@@ -196,7 +197,7 @@ pub async fn preview_hook_matches(
         after,
         limit.clamp(1, 100),
         SCAN_PAGE,
-        SCAN_CAP,
+        Some(SCAN_CAP),
     )
     .await
 }
@@ -219,7 +220,7 @@ pub async fn last_hook_match(
         (hook, engine.store())
     };
     let after = Utc::now() - Duration::hours(clamp_hours(since_hours));
-    let found = scan_matches(&*store, &hook, after, 1, SCAN_PAGE, SCAN_CAP).await?;
+    let found = scan_matches(&*store, &hook, after, 1, SCAN_PAGE, None).await?;
     Ok(found.matches.into_iter().next())
 }
 
@@ -252,7 +253,12 @@ fn spawn_fallback_editor(path: &std::path::Path) -> std::io::Result<()> {
     };
     #[cfg(not(any(windows, target_os = "macos")))]
     let mut cmd = std::process::Command::new("xdg-open");
-    cmd.arg(path).spawn().map(drop)
+    let mut child = cmd.arg(path).spawn()?;
+    // Reap off-thread so the child never lingers as a zombie.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 async fn stored_event(engine: &herald_core::engine::Engine, id: &str) -> Result<Event, String> {
@@ -424,7 +430,7 @@ mod tests {
         #[tokio::test]
         async fn stops_at_limit_and_reports_truncated() {
             let store = seeded(10).await;
-            let r = scan_matches(&store, &all("h"), after(), 3, 500, 5000)
+            let r = scan_matches(&store, &all("h"), after(), 3, 500, Some(5000))
                 .await
                 .unwrap();
             assert_eq!(r.matches.len(), 3);
@@ -435,7 +441,7 @@ mod tests {
         #[tokio::test]
         async fn limit_on_last_event_of_a_partial_page_is_not_truncated() {
             let store = seeded(3).await;
-            let r = scan_matches(&store, &all("h"), after(), 3, 500, 5000)
+            let r = scan_matches(&store, &all("h"), after(), 3, 500, Some(5000))
                 .await
                 .unwrap();
             assert_eq!((r.matches.len(), r.truncated), (3, false));
@@ -444,7 +450,7 @@ mod tests {
         #[tokio::test]
         async fn exhausting_the_store_is_not_truncated() {
             let store = seeded(4).await;
-            let r = scan_matches(&store, &all("h"), after(), 10, 500, 5000)
+            let r = scan_matches(&store, &all("h"), after(), 10, 500, Some(5000))
                 .await
                 .unwrap();
             assert_eq!((r.matches.len(), r.scanned, r.truncated), (4, 4, false));
@@ -455,14 +461,33 @@ mod tests {
             let store = seeded(10).await;
             let mut h = hook("h");
             h.on = vec!["no.such.type".into()];
-            let r = scan_matches(&store, &h, after(), 5, 4, 6).await.unwrap();
+            let r = scan_matches(&store, &h, after(), 5, 4, Some(6))
+                .await
+                .unwrap();
             assert_eq!((r.matches.len(), r.scanned, r.truncated), (0, 6, true));
+        }
+
+        #[tokio::test]
+        async fn uncapped_scan_finds_a_match_beyond_the_cap() {
+            let store = seeded(10).await;
+            let mut h = all("h");
+            h.r#match.insert(
+                "title".into(),
+                herald_core::config::MatchValue::One("PR 0".into()),
+            );
+            let capped = scan_matches(&store, &h, after(), 1, 3, Some(6))
+                .await
+                .unwrap();
+            assert!(capped.matches.is_empty() && capped.truncated);
+            let r = scan_matches(&store, &h, after(), 1, 3, None).await.unwrap();
+            assert_eq!(r.matches.len(), 1);
+            assert_eq!(r.matches[0].title, "PR 0");
         }
 
         #[tokio::test]
         async fn pages_across_the_cursor_without_gaps() {
             let store = seeded(7).await;
-            let r = scan_matches(&store, &all("h"), after(), 100, 3, 5000)
+            let r = scan_matches(&store, &all("h"), after(), 100, 3, Some(5000))
                 .await
                 .unwrap();
             let titles: Vec<_> = r.matches.iter().map(|e| e.title.clone()).collect();
@@ -479,7 +504,7 @@ mod tests {
             let store = seeded(3).await;
             let mut h = all("h");
             h.action = Some(HookAction::OpenUrl);
-            let r = scan_matches(&store, &h, after(), 5, 500, 5000)
+            let r = scan_matches(&store, &h, after(), 5, 500, Some(5000))
                 .await
                 .unwrap();
             assert!(r.matches.is_empty());

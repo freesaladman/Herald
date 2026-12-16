@@ -135,8 +135,11 @@ function EventDetailBody({
   const [runError, setRunError] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [latest, setLatest] = useState<Event[]>([]);
-  const [marked, setMarked] = useState(false);
+  const [marked, setMarked] = useState<{ maxSeq: number | undefined; unviewed: number } | null>(
+    null,
+  );
   const [marking, setMarking] = useState(false);
+  const [markMore, setMarkMore] = useState(false);
   const groupSubject = group?.subjectKey ?? null;
   const maxSeq = group?.maxSeq;
   const openerRef = useRef<HTMLButtonElement | null>(null);
@@ -214,7 +217,9 @@ function EventDetailBody({
   const markGroupViewed = async () => {
     if (groupSubject === null) return;
     setMarking(true);
+    setMarkMore(false);
     try {
+      let drained = false;
       for (let i = 0; i < MARK_PAGES; i++) {
         const rows =
           (await queryEvents(
@@ -223,9 +228,15 @@ function EventDetailBody({
             MARK_PAGE,
           )) ?? [];
         if (rows.length > 0) await markViewed(rows.map((r) => r.id));
-        if (rows.length < MARK_PAGE) break;
+        if (rows.length < MARK_PAGE) {
+          drained = true;
+          break;
+        }
       }
-      if (alive.current) setMarked(true);
+      if (alive.current) {
+        if (drained) setMarked({ maxSeq, unviewed: group?.unviewed ?? 0 });
+        else setMarkMore(true);
+      }
     } catch (e) {
       if (alive.current) setError(message(e));
     } finally {
@@ -278,7 +289,9 @@ function EventDetailBody({
     ["from", event.actor?.displayName ?? ""],
     ["activity", activity],
   ];
-  const showMark = group !== null && group.unviewed > 0 && !marked;
+  const markedCurrent =
+    marked !== null && marked.maxSeq === maxSeq && marked.unviewed === group?.unviewed;
+  const showMark = group !== null && group.unviewed > 0 && !markedCurrent;
 
   return (
     <div className="event-detail">
@@ -334,6 +347,7 @@ function EventDetailBody({
                   mark viewed
                 </button>
               )}
+              {showMark && markMore && <span className="detail-note">more remain, click again</span>}
               {event.url && (
                 <button type="button" className="btn btn-ghost" onClick={open}>
                   open

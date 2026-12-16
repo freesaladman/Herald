@@ -62,7 +62,8 @@ function flags(h: HookConfig): string[] {
 function ago(iso: string): string {
   const r = relativeTime(iso);
   if (r === "") return "";
-  return r === "now" || r === "yesterday" ? r : `${r} ago`;
+  if (r === "yesterday") return "1d ago";
+  return r === "now" ? r : `${r} ago`;
 }
 
 function duration(run: HookRunRecord): string {

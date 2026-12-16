@@ -964,6 +964,7 @@ export function HookEditor({
 
             <div className="editor-sub">
             <div className="editor-label editor-sub-label">Flags</div>
+            <div className="editor-flags">
             <Check label="Enabled" checked={form.enabled} onChange={(v) => set("enabled", v)} />
             <Check label="Catch up" checked={form.catch_up} onChange={(v) => set("catch_up", v)} />
             <Check
@@ -977,6 +978,7 @@ export function HookEditor({
               onChange={(v) => set("include_test", v)}
             />
             <Check label="Detached" checked={form.detached} onChange={(v) => set("detached", v)} />
+            </div>
             </div>
 
             <div className="editor-sub">
@@ -1047,7 +1049,7 @@ export function HookEditor({
           }}
         />
       )}
-      <div className="detail-actions">
+      <div className="editor-foot">
         <button
           type="button"
           className="btn"
@@ -1064,7 +1066,7 @@ export function HookEditor({
             {`needs: ${missing.join(", ")}`}
           </span>
         )}
-        <button type="button" className="btn btn-ghost" onClick={requestClose}>
+        <button type="button" className="btn-ghost btn-muted editor-cancel" onClick={requestClose}>
           cancel
         </button>
       </div>

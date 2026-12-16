@@ -1681,6 +1681,23 @@ body[data-route="main"] #root {
   gap: 8px;
 }
 
+.main-window .editor-flags {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 12px;
+}
+
+.main-window .editor-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.main-window .editor-foot .editor-cancel {
+  margin-left: auto;
+}
+
 .main-window .editor-advanced {
   display: flex;
   flex-direction: column;

@@ -190,7 +190,7 @@ function EventDetailBody({
       .then((x) => alive.current && setHooks(x ?? []))
       .catch((e) => alive.current && setError(message(e)));
     explainHooks(id)
-      .then((x) => alive.current && setExplain(x ?? []))
+      .then((x) => alive.current && setExplain((x ?? []).filter((h) => h.enabled)))
       .catch((e) => alive.current && setError(message(e)));
   }, [event.id]);
 
@@ -407,7 +407,7 @@ function EventDetailBody({
           {explain.map((x) => (
             <div key={x.hook} className="detail-hook">
               <div>
-                {`${x.hook} | ${x.enabled ? "enabled" : "disabled"} | ${
+                {`${x.hook} | ${
                   x.matched ? "matched" : "not matched"
                 }`}
               </div>

@@ -170,6 +170,14 @@ fn by_id(config: &Config) -> BTreeMap<&str, &ConnectionConfig> {
         .collect()
 }
 
+/// Per-type event settings apply through the classifier rebuild, so changing only `events`
+/// needs no restart. The running state keeps its stale `events`, which providers never read.
+fn same_except_events(a: &ConnectionConfig, b: &ConnectionConfig) -> bool {
+    let mut a = a.clone();
+    a.events = b.events.clone();
+    a == *b
+}
+
 async fn apply_reload(scheduler: &Scheduler, old: &Config, new: &Config) {
     // One status publish for the whole reload, not one per stop and start.
     let _statuses = scheduler.hold_statuses();
@@ -180,7 +188,9 @@ async fn apply_reload(scheduler: &Scheduler, old: &Config, new: &Config) {
     for (id, cfg) in new_by_id {
         let restart = match old_by_id.get(id) {
             None => true,
-            Some(prev) => *prev != cfg || (cfg.enabled && scheduler.needs_rebuild(id)),
+            Some(prev) => {
+                !same_except_events(prev, cfg) || (cfg.enabled && scheduler.needs_rebuild(id))
+            }
         };
         if !restart {
             continue;
@@ -473,8 +483,8 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::event::event_types;
-    use crate::provider::{AuthState, ProviderFactory, Tier};
+    use crate::event::{ConnectionRef, Event, event_types};
+    use crate::provider::{AuthState, PollOutcome, ProviderFactory, Tier};
     use crate::secrets::MemorySecretStore;
     use crate::store::SqliteStore;
     use crate::testing::{FakeProvider, FakeProviderFactory};
@@ -837,6 +847,55 @@ mod tests {
         pass(40).await;
         assert_eq!(d.poll_count("s"), d_polls);
         assert!(a.poll_count("s") > a_polls);
+        engine.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn events_only_reload_applies_live_without_restarting() {
+        let a = fake();
+        let engine = engine_with(&[("ka", &a)], config_of(&[("c1", "ka", "1")])).await;
+        pass(1).await;
+        let old = engine.scheduler().connection("c1").unwrap();
+        let (identifies, polls) = (a.identify_calls(), a.poll_count("s"));
+
+        let mut config = config_of(&[("c1", "ka", "1")]);
+        config.connections[0]
+            .events
+            .insert("pr.created".into(), "off".into());
+        engine.reload(config);
+        pass(1).await;
+
+        assert!(Arc::ptr_eq(
+            &old,
+            &engine.scheduler().connection("c1").unwrap()
+        ));
+        assert_eq!(a.identify_calls(), identifies);
+        assert_eq!(a.poll_count("s"), polls);
+        assert_eq!(
+            a.poll_calls("s")
+                .iter()
+                .filter(|p| p.watermark.is_none())
+                .count(),
+            1
+        );
+
+        let conn = ConnectionRef {
+            id: "c1".into(),
+            provider: "ka".into(),
+        };
+        let make = |id: &str, ty: &str| {
+            Event::new(conn.clone(), ty, t0(), t0(), "title", "c1:connection").with_id(id)
+        };
+        a.push_poll(
+            "s",
+            Ok(PollOutcome {
+                events: vec![make("c1:off", "pr.created"), make("c1:on", "run.completed")],
+            }),
+        );
+        pass(10).await;
+        let store = engine.store();
+        assert!(store.get_event("c1:off").await.unwrap().is_none());
+        assert!(store.get_event("c1:on").await.unwrap().is_some());
         engine.shutdown().await;
     }
 

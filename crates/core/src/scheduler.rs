@@ -1689,6 +1689,52 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn off_event_is_not_stored_while_the_watermark_advances() {
+        let fake = fake_with(&[("s", Tier::Fast)]);
+        let mut cfg = config();
+        cfg.connections[0]
+            .events
+            .insert("pr.created".into(), "off".into());
+        let mut h = Harness::build(
+            vec![Arc::new(FakeProviderFactory::new(fake.clone()))],
+            None,
+            cfg,
+        )
+        .await;
+        pass(1).await;
+
+        fake.set_server_time(t0() + secs(10));
+        fake.push_poll(
+            "s",
+            ok(vec![
+                ev("c1:pr:r:1:created", "pr.created", false),
+                ev("c1:run:1:completed", "run.completed", false),
+            ]),
+        );
+        pass(10).await;
+
+        assert!(
+            h.store
+                .get_event("c1:pr:r:1:created")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            h.store
+                .get_event("c1:run:1:completed")
+                .await
+                .unwrap()
+                .is_some()
+        );
+        let published = h.drain();
+        assert_eq!(published.len(), 1);
+        assert_eq!(published[0].event_type, "run.completed");
+        let wm = h.store.get_watermark("c1:s").await.unwrap().unwrap();
+        assert_eq!(wm.last_success_utc, t0() + secs(10));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn restart_catches_up_and_summarises_once() {
         let fake = fake_with(&[("s", Tier::Fast)]);
         let since = t0() - secs(3600);

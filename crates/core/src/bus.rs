@@ -1,4 +1,4 @@
-//! In-process event bus: classify, enrich with local paths, persist, broadcast.
+//! In-process event bus: drop off events, classify, enrich with local paths, persist, broadcast.
 
 use std::sync::{Arc, RwLock};
 
@@ -41,19 +41,23 @@ impl Bus {
         }
     }
 
-    /// Persists a new event and broadcasts it unless its level is ignore; `Some` means the event was new. `None` for a duplicate id, an empty id or a store error.
+    /// Persists a new event and broadcasts it unless its level is ignore; `Some` means the event was new. `None` for a duplicate id, an empty id, an event its connection turned off or a store error.
     pub async fn publish(&self, e: Event) -> Option<Arc<Event>> {
         self.try_publish(e).await.ok().flatten()
     }
 
     /// Like `publish`, but a store error is returned instead of folded into `None`.
-    /// `Ok(None)` is a duplicate id or an empty id.
+    /// `Ok(None)` is a duplicate id, an empty id or an event its connection turned off (dropped before it is classified or stored; test events are exempt).
     pub async fn try_publish(&self, mut e: Event) -> Result<Option<Arc<Event>>, StoreError> {
         if e.id.is_empty() {
             tracing::error!(event_type = %e.event_type, "rejected event with empty id");
             return Ok(None);
         }
-        self.prepare(&mut e);
+        let classifier = self.classifier_snapshot();
+        if classifier.is_off(&e) {
+            return Ok(None);
+        }
+        self.prepare(&mut e, &classifier);
         // Spawned so cancelling the caller (the scheduler aborts tier tasks) cannot land between the
         // commit and the broadcast: a committed seq must always reach subscribers.
         let store = self.store.clone();
@@ -85,9 +89,10 @@ impl Bus {
         .map_err(|err| StoreError::Backend(format!("publish task failed: {err}").into()))?
     }
 
-    /// Broadcasts without persisting. Has no seq, so it skips the ordering lock and never waits on the store.
+    /// Broadcasts without persisting. Has no seq, so it skips the ordering lock and never waits on the store. Not filtered by per-connection off settings.
     pub fn publish_transient(&self, mut e: Event) -> Arc<Event> {
-        self.prepare(&mut e);
+        let classifier = self.classifier_snapshot();
+        self.prepare(&mut e, &classifier);
         e.seq = None;
         let e = Arc::new(e);
         if e.level != Level::Ignore {
@@ -117,12 +122,14 @@ impl Bus {
         self.store.clone()
     }
 
-    fn prepare(&self, e: &mut Event) {
-        let classifier = self
-            .classifier
+    fn classifier_snapshot(&self) -> Arc<Classifier> {
+        self.classifier
             .read()
             .unwrap_or_else(|p| p.into_inner())
-            .clone();
+            .clone()
+    }
+
+    fn prepare(&self, e: &mut Event, classifier: &Classifier) {
         classifier.classify(e);
         let index = self
             .local_index
@@ -516,5 +523,50 @@ mod tests {
 
         bus.set_classifier(classifier(&[("pr", "pane")]));
         assert!(!bus.publish(event("c:2")).await.unwrap().alert);
+    }
+
+    fn off_classifier() -> Classifier {
+        let cfg = Config::from_toml_str(
+            "[[connections]]
+id = \"c\"
+provider = \"fake\"
+events = { \"pr.completed\" = \"off\" }
+",
+        )
+        .unwrap();
+        Classifier::new(&cfg, &BTreeMap::new())
+    }
+
+    #[tokio::test]
+    async fn off_event_is_dropped_before_store_and_broadcast() {
+        let bus = bus(off_classifier(), LocalIndex::empty());
+        let mut rx = bus.subscribe();
+        let seq = bus.stored_seq();
+
+        assert!(matches!(bus.try_publish(event("c:1")).await, Ok(None)));
+        assert!(bus.publish(event("c:1")).await.is_none());
+        assert!(rx.try_recv().is_err());
+        assert!(bus.store().get_event("c:1").await.unwrap().is_none());
+        assert_eq!(*seq.borrow(), 0);
+
+        let mut other = event("c:2");
+        other.event_type = t::PR_CREATED.into();
+        assert!(bus.publish(other).await.is_some());
+        assert_eq!(rx.recv().await.unwrap().id, "c:2");
+        assert!(bus.store().get_event("c:2").await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn off_setting_exempts_test_events_and_transient_publishes() {
+        let bus = bus(off_classifier(), LocalIndex::empty());
+        let mut rx = bus.subscribe();
+
+        let mut test = event("c:1");
+        test.test = true;
+        assert!(bus.publish(test).await.is_some());
+        assert_eq!(rx.recv().await.unwrap().id, "c:1");
+
+        let transient = bus.publish_transient(event("ui:1"));
+        assert_eq!(rx.recv().await.unwrap().id, transient.id);
     }
 }

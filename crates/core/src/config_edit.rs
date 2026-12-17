@@ -359,6 +359,51 @@ pub(crate) fn prepare(
     })
 }
 
+/// The `events` value of a connection: an inline table with sorted keys. Dotted type
+/// names are quoted by toml_edit.
+pub(crate) fn events_inline_table(events: &BTreeMap<String, String>) -> InlineTable {
+    let mut t = InlineTable::new();
+    for (ty, level) in events {
+        t.insert(ty, Value::from(level.as_str()));
+    }
+    t
+}
+
+/// Replaces the `events` table of the connection with `id`, or removes it when `events`
+/// is empty. The whole resulting config is validated before anything is written.
+pub fn set_connection_events(
+    path: &Path,
+    id: &str,
+    events: &BTreeMap<String, String>,
+    registry: &ProviderRegistry,
+) -> Result<(), Vec<ConfigError>> {
+    let mut doc = parse_document(path, &read_document(path)?)?;
+    let table = connections_mut(&mut doc)?
+        .iter_mut()
+        .find(|t| entry_id(t) == Some(id))
+        .ok_or_else(|| {
+            vec![ConfigError::new(
+                "id",
+                format!("no connection with id '{id}'"),
+            )]
+        })?;
+    if events.is_empty() {
+        table.remove("events");
+    } else if let Some(Item::Value(v)) = table.get_mut("events") {
+        let decor = v.decor().clone();
+        *v = Value::InlineTable(events_inline_table(events));
+        *v.decor_mut() = decor;
+    } else {
+        table.insert(
+            "events",
+            Item::Value(Value::InlineTable(events_inline_table(events))),
+        );
+    }
+    prepare(path, doc.to_string(), registry)?
+        .write()
+        .map_err(|e| io_errors(path, &e))
+}
+
 /// `prepare_save` then `write`.
 pub fn save_connection(
     path: &Path,
@@ -650,5 +695,100 @@ mod tests {
         assert!(out.contains("# Header"), "{out}");
         assert!(out.find("# Header") < out.find("[[hooks]]"), "{out}");
         assert_eq!(load(&path).hooks.len(), 1);
+    }
+
+    const EVENTS_FILE: &str = "# top\n\n# about a\n[[connections]]\nid = \"a\"\nprovider = \"fake\"\nauth = { method = \"token\" }\nhost = \"h\" # keep\n\n# about b\n[[connections]]\nid = \"b\"\nprovider = \"fake\"\nauth = { method = \"none\" }\n# about events\nevents = { \"pr.created\" = \"off\" } # trailing\n";
+
+    fn events_registry() -> ProviderRegistry {
+        let provider = FakeProvider::new();
+        provider.add_source("prs", crate::provider::Tier::Fast);
+        provider.set_event_types("prs", &["pr.created", "pr.updated", "run.failed"]);
+        registry(&provider)
+    }
+
+    fn events(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    fn events_setup() -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, EVENTS_FILE).unwrap();
+        (dir, path)
+    }
+
+    #[test]
+    fn set_events_writes_a_sorted_map_and_keeps_the_rest() {
+        let (_d, path) = events_setup();
+        let map = events(&[("run.failed", "alert"), ("pr.created", "pane")]);
+
+        set_connection_events(&path, "a", &map, &events_registry()).unwrap();
+
+        let out = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            out.contains("events = { \"pr.created\" = \"pane\", \"run.failed\" = \"alert\" }"),
+            "{out}"
+        );
+        for c in ["# top", "# about a", "# keep", "# about b", "# trailing"] {
+            assert!(out.contains(c), "lost {c}");
+        }
+        let cfg = load(&path);
+        assert_eq!(cfg.connections[0].events, map);
+        assert_eq!(cfg.connections[1].events, events(&[("pr.created", "off")]));
+    }
+
+    #[test]
+    fn set_events_replaces_an_existing_map_in_place() {
+        let (_d, path) = events_setup();
+        let map = events(&[("pr.updated", "ignore")]);
+
+        set_connection_events(&path, "b", &map, &events_registry()).unwrap();
+
+        let out = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            out.contains("events = { \"pr.updated\" = \"ignore\" } # trailing"),
+            "{out}"
+        );
+        assert!(out.contains("# about events\nevents = "), "{out}");
+        assert_eq!(out.matches("events = ").count(), 1);
+        assert_eq!(load(&path).connections[1].events, map);
+    }
+
+    #[test]
+    fn set_events_with_an_empty_map_removes_the_key() {
+        let (_d, path) = events_setup();
+
+        set_connection_events(&path, "b", &BTreeMap::new(), &events_registry()).unwrap();
+
+        let out = std::fs::read_to_string(&path).unwrap();
+        assert!(!out.contains("events"), "{out}");
+        assert!(load(&path).connections[1].events.is_empty());
+        assert!(out.contains("# about b"));
+    }
+
+    #[test]
+    fn set_events_rejects_bad_input_without_writing() {
+        let (_d, path) = events_setup();
+        let before = std::fs::read(&path).unwrap();
+        let reg = events_registry();
+
+        let bad_value = set_connection_events(&path, "a", &events(&[("pr.created", "loud")]), &reg);
+        assert!(bad_value.is_err());
+        let unknown_type =
+            set_connection_events(&path, "a", &events(&[("nope.type", "off")]), &reg);
+        assert!(
+            unknown_type.unwrap_err()[0]
+                .path
+                .ends_with("events.nope.type")
+        );
+        let unknown_id =
+            set_connection_events(&path, "zzz", &events(&[("pr.created", "off")]), &reg);
+        assert!(unknown_id.unwrap_err()[0].message.contains("zzz"));
+
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(!path.with_file_name("config.toml.tmp").exists());
     }
 }

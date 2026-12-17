@@ -440,6 +440,8 @@ pub fn run() {
             commands::hide_pane,
             commands::list_providers,
             commands::list_event_types,
+            commands::get_event_types,
+            commands::set_connection_events,
             commands::get_connection_draft,
             commands::test_draft_connection,
             commands::list_draft_scopes,

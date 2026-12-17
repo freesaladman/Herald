@@ -287,7 +287,7 @@ mod tests {
             unique_name: "h".into(),
             group_ids: vec![],
         };
-        let (ctx, _) = sync_context(cfg, me, at(0), None, false);
+        let (ctx, _) = sync_context(cfg, me, at(0), Some(at(0)), false);
         Harness { server, conn, ctx }
     }
 
@@ -451,6 +451,21 @@ mod tests {
             })
         );
         assert!(h.poll(4).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn poll_without_a_watermark_seeds_over_stored_state() {
+        let h = harness("", "none").await;
+        h.serve(200, doc(json!("ok"))).await;
+        assert!(h.poll(1).await.unwrap().is_empty());
+        h.serve(200, doc(json!("down"))).await;
+        let seed = SyncContext {
+            watermark: None,
+            ..h.ctx.clone()
+        };
+        let out = h.conn.sources()[0].poll(&seed).await.unwrap();
+        assert!(out.events.is_empty());
+        assert!(h.poll(3).await.unwrap().is_empty());
     }
 
     #[tokio::test]

@@ -1917,3 +1917,47 @@ body[data-route="main"] .wizard-card:hover {
   border-color: var(--accent);
   background: var(--selected-row);
 }
+
+/* Event types editor (connection events) */
+.main-window .event-types {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.main-window .event-types-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.main-window .event-types-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 32px;
+}
+
+.main-window .event-types-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.main-window .event-types-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border-3);
+}
+
+.main-window .event-types-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.main-window .event-types-stored {
+  min-width: 3ch;
+  text-align: right;
+}

@@ -906,6 +906,8 @@ releases = 15
         assert_eq!(conn.levels["pr"], "pane");
         assert_eq!(conn.group["approval"], "ignore");
         assert!(!cfg.connections[0].settings.contains_key("notify"));
+        assert_eq!(cfg.connections[0].events["branch.pushed"], "off");
+        assert_eq!(cfg.connections[0].events["pr.vote.changed"], "pane");
     }
 
     #[test]

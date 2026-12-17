@@ -60,6 +60,7 @@ port = 0  # 0 = pick a free port; the port and token are written to stream.json
 # notify = { pr = "pane", group = { approval = "ignore" } }  # overrides [notify] for this connection
 # organization = "my-org"
 # projects = []               # empty = all projects
+# events = { "branch.pushed" = "off", "pr.vote.changed" = "pane" }  # per type: off, ignore, pane or alert
 
 # [[connections]]
 # id = "errors"

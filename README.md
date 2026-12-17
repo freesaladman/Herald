@@ -272,18 +272,7 @@ notify = { pr = "alert", group = { approval = "ignore" } }
 - A connection can override with `notify = { ... }` (same keys, including a `group` table).
 - Lookup order, first match wins: connection group, connection, global group, global, then `alert`. The group steps apply only to `viaGroup` events. With the example above, on `oss` a group approval is `ignore` (connection group), a group `pr` event is `alert` (the connection's `pr` beats the global group's `pr`) and a direct `run` event is `ignore` (global). On other connections a group `pr` event is `ignore` (global group). A category unset at every step is `alert`.
 
-Level rules (`[[notify.rules]]`) set the level of events by type and content, before the lookup above. A connection's `events` table (see [Add a connection](#1-add-a-connection)) sits above both. The full order, first match wins:
-
-1. `events` `off`: the event is dropped before it is stored. It never reaches the events view, pane, toasts, hooks or stream.
-2. the connection's per-type `events` level.
-3. `[[notify.rules]]`.
-4. the category lookup (connection group, connection, global group, global).
-5. `alert`.
-
-The cap for your own actions and bots applies last. Test events (`herald emit-test`, **Run now**) are never dropped by `off`, but a per-type level still applies to them.
-
-If every type a source declares is `off` for a connection, and no active source reads that source's state, the source is not polled. Its watermark is cleared while paused, so turning a type back on starts fresh with no backfill. Changing only `events` applies live, without reconnecting.
-
+Level rules (`[[notify.rules]]`) set the level of events by type and content, before the lookup above. A connection's `events` table (see [Add a connection](#1-add-a-connection)) sits above both.
 
 ```toml
 [notify]
@@ -324,6 +313,18 @@ level = "pane"
 - The own and bot cap applies after a rule: a bot reply matched as `alert` lands in the pane, and your own actions never toast or show in the pane. Hooks run for `alert` and `pane`, not `ignore`.
 - Rules are global. For one connection use `match = { "connection.id" = "..." }`; `notify.rules` under a connection is a config error. An unknown key in a rule is a parse error.
 - A policy whose first observed state is already a failure has no `previousState`, so a rule on `data.previousState` does not match it.
+
+The full order, first match wins:
+
+1. `events` `off`: the event is dropped before it is stored. It never reaches the events view, pane, toasts, hooks or stream.
+2. the connection's per-type `events` level.
+3. `[[notify.rules]]`.
+4. the category lookup (connection group, connection, global group, global).
+5. `alert`.
+
+The cap for your own actions and bots applies last. Test events (`herald emit-test`, **Run now**) are never dropped by `off`, but a per-type level still applies to them.
+
+If every type a source declares is `off` for a connection, and no active source reads that source's state, the source is not polled. Its watermark is cleared while paused, so turning a type back on starts fresh with no backfill. Changing only `events` applies live, without reconnecting.
 
 Other rules:
 

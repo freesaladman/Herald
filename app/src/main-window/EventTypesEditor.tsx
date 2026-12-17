@@ -1,20 +1,6 @@
 import type { EventSettingValue, EventTypeRow } from "../api";
 
-type Choice = "default" | EventSettingValue;
-
-const CHOICES: Array<{ choice: Choice; label: string }> = [
-  { choice: "default", label: "default" },
-  { choice: "off", label: "off" },
-  { choice: "ignore", label: "store only" },
-  { choice: "pane", label: "pane" },
-  { choice: "alert", label: "alert" },
-];
-
-const LEVEL_NAMES: Record<EventTypeRow["defaultLevel"], string> = {
-  ignore: "store only",
-  pane: "pane",
-  alert: "alert",
-};
+const CHOICES: EventSettingValue[] = ["off", "ignore", "pane", "alert"];
 
 interface Props {
   rows: EventTypeRow[];
@@ -31,17 +17,14 @@ export function EventTypesEditor({ rows, value, onChange }: Props) {
   }
   const showStored = rows.some((r) => r.stored > 0);
 
-  const setOne = (type: string, choice: Choice) => {
-    const next = { ...value };
-    if (choice === "default") delete next[type];
-    else next[type] = choice;
-    onChange(next);
+  const setOne = (row: EventTypeRow, choice: EventSettingValue) => {
+    onChange({ ...value, [row.type]: choice });
   };
 
-  const setGroup = (group: EventTypeRow[], choice: Choice) => {
+  const setGroup = (group: EventTypeRow[], choice: EventSettingValue | null) => {
     const next = { ...value };
     for (const row of group) {
-      if (choice === "default") delete next[row.type];
+      if (choice === null) delete next[row.type];
       else next[row.type] = choice;
     }
     onChange(next);
@@ -57,10 +40,10 @@ export function EventTypesEditor({ rows, value, onChange }: Props) {
               <button
                 type="button"
                 className="btn-ghost"
-                aria-label={`all default in ${cat.name}`}
-                onClick={() => setGroup(cat.rows, "default")}
+                aria-label={`reset in ${cat.name}`}
+                onClick={() => setGroup(cat.rows, null)}
               >
-                all default
+                reset
               </button>
               <button
                 type="button"
@@ -73,14 +56,14 @@ export function EventTypesEditor({ rows, value, onChange }: Props) {
             </div>
           </div>
           {cat.rows.map((row) => {
-            const current: Choice = value[row.type] ?? "default";
+            const current: EventSettingValue = value[row.type] ?? row.defaultLevel;
             return (
               <div key={row.type} className="event-types-row">
                 <span className="event-types-name">{row.type}</span>
                 {row.ruleCount > 0 && (
                   <span
                     className="muted"
-                    title="A level set here overrides rules for this type."
+                    title="Rules set this type's level until you pick one here; reset hands it back."
                   >
                     {row.ruleCount} {row.ruleCount === 1 ? "rule" : "rules"}
                   </span>
@@ -95,17 +78,15 @@ export function EventTypesEditor({ rows, value, onChange }: Props) {
                   role="radiogroup"
                   aria-label={`Level for ${row.type}`}
                 >
-                  {CHOICES.map(({ choice, label }) => (
+                  {CHOICES.map((choice) => (
                     <button
                       key={choice}
                       type="button"
                       role="radio"
                       aria-checked={current === choice}
-                      onClick={() => current !== choice && setOne(row.type, choice)}
+                      onClick={() => setOne(row, choice)}
                     >
-                      {choice === "default"
-                        ? `default (${LEVEL_NAMES[row.defaultLevel]})`
-                        : label}
+                      {choice}
                     </button>
                   ))}
                 </div>

@@ -522,7 +522,7 @@ describe("ConnectionWizard dialogs", () => {
 });
 
 describe("Connection wizard header", () => {
-  const head = () => document.querySelector(".settings-title")?.textContent;
+  const head = () => document.querySelector(".settings-context")?.textContent;
 
   it("shows new connection on open", async () => {
     setup();
@@ -641,16 +641,14 @@ describe("ConnectionWizard events step", () => {
     await vi.waitFor(() => expect(find("save_connection", calls)).toBeTruthy());
   });
 
-  it("sends events: {} when an edit sets a seeded type back to default", async () => {
+  it("sends events: {} when an edit resets a seeded type", async () => {
     const calls = setup(() => undefined, [existing]);
     await click("Edit");
     await screen.findByLabelText(/Organization/);
     await click("Continue without testing");
     await screen.findByLabelText("Name");
     await click("events →");
-    await userEvent.click(
-      await level("branch.pushed").findByRole("radio", { name: /default/ }),
-    );
+    await click("reset in code");
     await click("Save");
     await vi.waitFor(() => expect(find("save_connection", calls)).toBeTruthy());
     const draft = find("save_connection", calls)?.args.draft as ConnectionDraft;

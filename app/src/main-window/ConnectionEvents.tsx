@@ -88,8 +88,8 @@ export function ConnectionEvents({
 
   return (
     <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
-      <SubHeader backLabel="Back to connections" onBack={onClose}>
-        events · {providerName} · <strong>{connectionId}</strong>
+      <SubHeader onBack={onClose}>
+        {`events · ${providerName} · ${connectionId}`}
       </SubHeader>
       {catalogue === null && error === null && (
         <DelayedLoading label="loading event types" />
@@ -106,10 +106,6 @@ export function ConnectionEvents({
             value={value}
             onChange={setValue}
           />
-          <p className="muted">
-            Off: not stored; a source whose types are all off is not polled.
-            Turning a type back on applies to new activity.
-          </p>
         </>
       )}
       {error && (
@@ -130,8 +126,8 @@ export function ConnectionEvents({
           <button
             type="button"
             className="btn-ghost btn-muted editor-cancel"
-            disabled={!dirty || saving}
-            onClick={() => setValue(saved)}
+            disabled={saving}
+            onClick={onClose}
           >
             cancel
           </button>

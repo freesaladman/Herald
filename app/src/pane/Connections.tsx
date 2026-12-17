@@ -389,19 +389,10 @@ export function Connections({
   if (wizard) {
     const editor = (
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
-        <SubHeader
-          backLabel="Back to connections"
-          onBack={() => setWizard(null)}
-        >
-          {wizard.editId === null ? (
-            <>
-              <strong>new</strong> connection
-            </>
-          ) : (
-            <>
-              edit <strong>{wizard.editId}</strong> connection
-            </>
-          )}
+        <SubHeader onBack={() => setWizard(null)}>
+          {wizard.editId === null
+            ? "new connection"
+            : `edit ${wizard.editId} connection`}
         </SubHeader>
         <ConnectionWizard
           editId={wizard.editId}

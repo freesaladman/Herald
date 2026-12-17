@@ -49,13 +49,13 @@ describe("SettingsView", () => {
 
   it("startWizard opens the wizard and scrolls to connections", () => {
     view({ startWizard: true });
-    expect(screen.getByText("new", { selector: "strong" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "new connection" })).toBeTruthy();
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
   });
 
   it("initialEditId opens the edit view and scrolls to connections", () => {
     view({ initialEditId: "conn-a" });
-    expect(screen.getByText("conn-a", { selector: "strong" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "edit conn-a connection" })).toBeTruthy();
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
   });
 });

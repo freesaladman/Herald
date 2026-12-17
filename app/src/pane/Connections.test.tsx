@@ -209,7 +209,7 @@ describe("Connections events action", () => {
       return null;
     });
     await userEvent.click(screen.getByRole("button", { name: "Events" }));
-    expect(await screen.findByText(/^events ·/)).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: /^events ·/ })).toBeTruthy();
     expect(screen.queryByLabelText("Add connection")).toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: "Back to connections" }));

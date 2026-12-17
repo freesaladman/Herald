@@ -38,31 +38,44 @@ describe("EventTypesEditor", () => {
     expect(screen.getByRole("heading", { name: "pull requests" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "branches" })).toBeTruthy();
     const group = screen.getByRole("radiogroup", { name: "Level for pr.closed" });
-    expect(within(group).getAllByRole("radio")).toHaveLength(5);
-    expect(within(group).getByRole("radio", { name: "default (store only)" })).toBeTruthy();
-    expect(
-      within(screen.getByRole("radiogroup", { name: "Level for branch.pushed" })).getByRole(
-        "radio",
-        { name: "default (alert)" },
-      ),
-    ).toBeTruthy();
+    expect(within(group).getAllByRole("radio")).toHaveLength(4);
+    expect(within(group).queryByRole("radio", { name: /default/ })).toBeNull();
+  });
+
+  it("selects the configured level, else the row default", () => {
+    setup({ "pr.opened": "off" });
+    const checked = (type: string) =>
+      within(screen.getByRole("radiogroup", { name: `Level for ${type}` }))
+        .getAllByRole("radio")
+        .filter((r) => r.getAttribute("aria-checked") === "true")
+        .map((r) => r.textContent);
+    expect(checked("pr.opened")).toEqual(["off"]);
+    expect(checked("pr.closed")).toEqual(["ignore"]);
+    expect(checked("branch.pushed")).toEqual(["alert"]);
   });
 
   it("reports the new map when a level is chosen", async () => {
     const onChange = setup({ "pr.closed": "off" });
     const group = screen.getByRole("radiogroup", { name: "Level for pr.opened" });
-    await userEvent.click(within(group).getByRole("radio", { name: "store only" }));
+    await userEvent.click(within(group).getByRole("radio", { name: "ignore" }));
     expect(onChange).toHaveBeenCalledWith({ "pr.closed": "off", "pr.opened": "ignore" });
   });
 
-  it("removes the key when default is chosen", async () => {
+  it("stores the row default level explicitly, even when it is already selected", async () => {
     const onChange = setup({ "pr.opened": "alert", "pr.closed": "off" });
-    const group = screen.getByRole("radiogroup", { name: "Level for pr.opened" });
-    expect(within(group).getByRole("radio", { name: "alert" }).getAttribute("aria-checked")).toBe(
-      "true",
-    );
-    await userEvent.click(within(group).getByRole("radio", { name: /^default/ }));
-    expect(onChange).toHaveBeenCalledWith({ "pr.closed": "off" });
+    const opened = screen.getByRole("radiogroup", { name: "Level for pr.opened" });
+    await userEvent.click(within(opened).getByRole("radio", { name: "pane" }));
+    expect(onChange).toHaveBeenLastCalledWith({
+      "pr.opened": "pane",
+      "pr.closed": "off",
+    });
+    const unset = screen.getByRole("radiogroup", { name: "Level for branch.pushed" });
+    await userEvent.click(within(unset).getByRole("radio", { name: "alert" }));
+    expect(onChange).toHaveBeenLastCalledWith({
+      "pr.opened": "alert",
+      "pr.closed": "off",
+      "branch.pushed": "alert",
+    });
   });
 
   it("applies the group actions to that category only", async () => {
@@ -73,7 +86,7 @@ describe("EventTypesEditor", () => {
       "pr.closed": "off",
       "branch.pushed": "pane",
     });
-    await userEvent.click(screen.getByRole("button", { name: "all default in pull requests" }));
+    await userEvent.click(screen.getByRole("button", { name: "reset in pull requests" }));
     expect(onChange).toHaveBeenLastCalledWith({ "branch.pushed": "pane" });
   });
 
@@ -85,10 +98,10 @@ describe("EventTypesEditor", () => {
     expect(screen.queryAllByTitle("Stored events")).toHaveLength(0);
   });
 
-  it("hints that a set level overrides rules", () => {
+  it("hints that global rules can change the level", () => {
     setup({}, [row({ type: "pr.opened", ruleCount: 2 }), row({ type: "pr.closed" })]);
     const hint = screen.getByText("2 rules");
-    expect(hint.getAttribute("title")).toMatch(/overrides rules/);
+    expect(hint.getAttribute("title")).toMatch(/Rules set this type's level until you pick one here; reset hands it back\./);
     expect(screen.queryByText(/\b0 rules?\b/)).toBeNull();
   });
 });

@@ -70,7 +70,7 @@ describe("MainWindow", () => {
           .getByRole("tab", { name: "settings" })
           .getAttribute("aria-selected"),
       ).toBe("true");
-      expect(await screen.findByText("contoso", { selector: "strong" })).toBeTruthy();
+      expect(await screen.findByRole("heading", { name: "edit contoso connection" })).toBeTruthy();
     } finally {
       ui.connections.pop();
     }
@@ -96,7 +96,7 @@ describe("MainWindow", () => {
     await screen.findByLabelText("Add connection");
     await new Promise((r) => setTimeout(r, 20));
     await emit(EVENT_MAIN_NAVIGATE, { section: "settings", wizard: true });
-    expect(await screen.findByText("new", { selector: "strong" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "new connection" })).toBeTruthy();
     expect(screen.queryByLabelText("Add connection")).toBeNull();
   });
 
@@ -109,7 +109,7 @@ describe("MainWindow", () => {
       connection: "conn-a",
     });
     await waitFor(() => expect(screen.queryByLabelText("Add connection")).toBeNull());
-    expect(screen.getByText("conn-a", { selector: "strong" })).toBeTruthy();
-    expect(screen.queryByText("new", { selector: "strong" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "edit conn-a connection" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "new connection" })).toBeNull();
   });
 });

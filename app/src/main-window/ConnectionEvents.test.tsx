@@ -66,7 +66,9 @@ describe("ConnectionEvents", () => {
   it("loads the catalogue and keeps save disabled until something changes", async () => {
     const { calls } = setup();
     expect(await screen.findByText("branch.pushed")).toBeTruthy();
-    expect(screen.getByText(/Azure DevOps ·/)).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { name: "events · Azure DevOps · conn-a" }),
+    ).toBeTruthy();
     expect(calls.find((c) => c.cmd === "get_event_types")?.args).toEqual({
       provider: "ado",
       connectionId: "conn-a",
@@ -83,7 +85,7 @@ describe("ConnectionEvents", () => {
     await userEvent.click(
       screen
         .getByRole("radiogroup", { name: "Level for branch.pushed" })
-        .querySelectorAll("button")[1],
+        .querySelectorAll("button")[0],
     );
     await userEvent.click(screen.getByRole("button", { name: "save" }));
 
@@ -124,6 +126,21 @@ describe("ConnectionEvents", () => {
       await screen.findByRole("button", { name: "Back to connections" }),
     );
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("cancel is always enabled, discards edits and closes", async () => {
+    const { calls, onClose } = setup();
+    await screen.findByText("branch.pushed");
+    const cancel = screen.getByRole("button", {
+      name: "cancel",
+    }) as HTMLButtonElement;
+    expect(cancel.disabled).toBe(false);
+    await userEvent.click(
+      screen.getByRole("button", { name: "all off in code" }),
+    );
+    await userEvent.click(cancel);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(calls.some((c) => c.cmd === "set_connection_events")).toBe(false);
   });
 
   it("calls onClose on Escape", async () => {

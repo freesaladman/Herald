@@ -18,6 +18,7 @@ use crate::bus::Bus;
 use crate::classify::Classifier;
 use crate::config::{Config, ConnectionConfig};
 use crate::event::{Actor, ActorKind, ConnectionRef, Event, Severity, event_types, ids, subject};
+use crate::event_catalog;
 use crate::local_repos::LocalIndex;
 use crate::provider::{
     AuthState, Connection, Identity, ProviderError, ProviderRegistry, ScopedSnapshots, Source,
@@ -385,6 +386,8 @@ struct SourceSlot {
     /// True until the first successful poll of a start-up launch; that poll is catch-up
     /// when a watermark exists.
     first_poll: bool,
+    /// True once the watermark was cleared for a pause, until the next real poll.
+    cleared: bool,
 }
 
 /// A connected connection ready to have its tier tasks launched.
@@ -1008,11 +1011,21 @@ impl Shared {
             .collect();
         // A stored watermark means the first poll is catch-up, so the start-up cycle must wait
         // for the source. Read before registering: a cancelled start must not leave state behind.
+        let paused: Vec<&str> = factory
+            .as_ref()
+            .map(|f| event_catalog::paused_sources(f.as_ref(), &config.events))
+            .unwrap_or_default();
         let mut marks = Vec::new();
         if startup {
             let names: Vec<String> = sources.iter().map(|s| s.name().to_string()).collect();
             for name in names {
-                marks.push(self.watermark(&config.id, &name).await);
+                // Nothing to catch up on, and its old watermark would push the summary's
+                // `since` back.
+                if paused.contains(&name.as_str()) {
+                    marks.push(None);
+                } else {
+                    marks.push(self.watermark(&config.id, &name).await);
+                }
             }
         }
         let state = Arc::new(
@@ -1041,6 +1054,7 @@ impl Shared {
             let slot = SourceSlot {
                 source,
                 first_poll: startup,
+                cleared: false,
             };
             match slots.iter_mut().find(|(t, _)| *t == tier) {
                 Some((_, v)) => v.push(slot),
@@ -1140,13 +1154,35 @@ impl Shared {
             seen = gen_now;
             let due = slot_is_due;
             let refresh = refresh_due.is_some_and(is_due);
+            // Pausing needs no network, so it runs even while the connection is gated or
+            // failing identify; otherwise the watermark would survive the off window.
+            let paused = self.paused_now(&cfg, conn.id());
+            let mut skipped = vec![false; slots.len()];
+            for (i, slot) in slots.iter_mut().enumerate() {
+                let name = slot.source.name();
+                if due[i] && paused.contains(&name) && !conn.is_disabled(name) {
+                    skipped[i] = true;
+                    self.pause_source(&conn, slot).await;
+                    self.finish_source(&conn, name).await;
+                }
+            }
             let ready = guarded(&cref.id, "identify", self.ready(&conn, &connection))
                 .await
                 .flatten();
             if let Some((me, identified)) = ready {
-                for (slot, _) in slots.iter_mut().zip(&due).filter(|(_, d)| **d) {
+                for (i, slot) in slots.iter_mut().enumerate() {
+                    if !due[i] || skipped[i] {
+                        continue;
+                    }
                     let name = slot.source.name();
                     if conn.gate_open() && !conn.is_disabled(name) {
+                        if std::mem::take(&mut slot.cleared) {
+                            tracing::debug!(
+                                connection = conn.id(),
+                                source = name,
+                                "source resumed"
+                            );
+                        }
                         let period = source_period(&cfg, name, tier);
                         conn.begin_poll(name);
                         let poll = self.poll_source(&conn, &connection, slot, &me, period);
@@ -1161,9 +1197,9 @@ impl Shared {
             } else {
                 let names: Vec<String> = slots
                     .iter()
-                    .zip(&due)
-                    .filter(|(_, d)| **d)
-                    .map(|(slot, _)| slot.source.name().to_string())
+                    .enumerate()
+                    .filter(|(i, _)| due[*i] && !skipped[*i])
+                    .map(|(_, slot)| slot.source.name().to_string())
                     .collect();
                 for name in names {
                     self.finish_source(&conn, &name).await;
@@ -1178,6 +1214,33 @@ impl Shared {
             if refresh {
                 refresh_started = Some(base);
             }
+        }
+    }
+
+    /// Sources of a connection whose event types are all off in `cfg`. Read from the shared
+    /// config, not `ConnState::config`, which an events-only reload leaves stale.
+    fn paused_now(&self, cfg: &Config, conn_id: &str) -> Vec<&'static str> {
+        let Some(c) = cfg.connections.iter().find(|c| c.id == conn_id) else {
+            return Vec::new();
+        };
+        match self.registry.get(&c.provider) {
+            Some(f) => event_catalog::paused_sources(f.as_ref(), &c.events),
+            None => Vec::new(),
+        }
+    }
+
+    /// Skips a poll and clears the watermark so the source seeds when it resumes. The flag
+    /// is set only on success, so a store error is retried on the next skip.
+    async fn pause_source(&self, conn: &ConnState, slot: &mut SourceSlot) {
+        if slot.cleared {
+            return;
+        }
+        let name = slot.source.name();
+        tracing::debug!(connection = conn.id(), source = name, "source paused");
+        let key = format!("{}:{name}", conn.id());
+        match self.store.clear_watermark(&key).await {
+            Ok(()) => slot.cleared = true,
+            Err(e) => tracing::warn!(key, error = %e, "watermark clear failed"),
         }
     }
 
@@ -1516,6 +1579,10 @@ mod tests {
     use crate::provider::{PollOutcome, ProviderFactory};
     use crate::secrets::MemorySecretStore;
     use crate::store::SqliteStore;
+    use crate::store::{
+        EventCursor, EventQuery, HookRun, HookRunQuery, HookRunRecord, StoreError, SubjectGroup,
+        ValueCount, Watermark,
+    };
     use crate::testing::{FakeProvider, FakeProviderFactory};
     use futures_util::future::BoxFuture;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -2881,5 +2948,345 @@ mod tests {
         h.sched.shutdown().await;
         pass(100).await;
         assert_eq!(fake.poll_count("s"), before);
+    }
+
+    fn config_off(types: &[&str]) -> Config {
+        let mut cfg = config();
+        for t in types {
+            cfg.connections[0].events.insert((*t).into(), "off".into());
+        }
+        cfg
+    }
+
+    /// Two fast sources: `a` emits `pr.created`, `b` emits `run.completed`.
+    fn fake_ab() -> FakeProvider {
+        let fake = fake_with(&[("a", Tier::Fast), ("b", Tier::Fast)]);
+        fake.set_event_types("a", &["pr.created"]);
+        fake.set_event_types("b", &["run.completed"]);
+        fake
+    }
+
+    fn factory(fake: &FakeProvider) -> Vec<Arc<dyn ProviderFactory>> {
+        vec![Arc::new(FakeProviderFactory::new(fake.clone()))]
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn paused_source_is_not_polled_while_others_poll() {
+        let fake = fake_ab();
+        let h = Harness::build(factory(&fake), None, config_off(&["pr.created"])).await;
+        pass(25).await;
+
+        assert_eq!(fake.poll_count("a"), 0);
+        assert_eq!(fake.poll_count("b"), 3);
+        h.sched.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dependency_keeps_a_producer_polling() {
+        let fake = fake_ab();
+        fake.set_source_dependencies(&[("b", "a")]);
+        let h = Harness::build(factory(&fake), None, config_off(&["pr.created"])).await;
+        pass(5).await;
+
+        assert_eq!(fake.poll_count("a"), 1);
+        h.sched.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn every_resume_seeds_without_catch_up() {
+        let fake = fake_ab();
+        let h = Harness::build(factory(&fake), None, config_off(&["pr.created"])).await;
+        pass(5).await;
+        assert_eq!(fake.poll_count("a"), 0);
+
+        for round in 1..=2 {
+            h._config_tx.send_replace(Arc::new(config()));
+            pass(10).await;
+            let calls = fake.poll_calls("a");
+            assert_eq!(calls.len(), round);
+            assert_eq!(calls[round - 1].watermark, None);
+            assert!(!calls[round - 1].catch_up);
+            assert!(h.store.get_watermark("c1:a").await.unwrap().is_some());
+
+            h._config_tx
+                .send_replace(Arc::new(config_off(&["pr.created"])));
+            pass(10).await;
+            assert_eq!(fake.poll_count("a"), round);
+            assert!(h.store.get_watermark("c1:a").await.unwrap().is_none());
+        }
+        h.sched.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn events_only_reload_pauses_a_running_source() {
+        let fake = fake_ab();
+        let h = Harness::start(&fake).await;
+        pass(5).await;
+        assert_eq!(fake.poll_count("a"), 1);
+
+        h._config_tx
+            .send_replace(Arc::new(config_off(&["pr.created"])));
+        pass(25).await;
+
+        assert_eq!(fake.poll_count("a"), 1);
+        assert_eq!(fake.poll_count("b"), 3);
+        assert!(h.store.get_watermark("c1:a").await.unwrap().is_none());
+        h.sched.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn failed_watermark_clear_is_retried_on_the_next_skip() {
+        let fake = fake_ab();
+        let inner = store_with_watermark("c1:a", t0() - secs(60)).await;
+        let store = Arc::new(FailingClear {
+            inner,
+            failures: AtomicUsize::new(1),
+        });
+        let h = Harness::build(factory(&fake), Some(store), config_off(&["pr.created"])).await;
+        pass(5).await;
+        assert!(h.store.get_watermark("c1:a").await.unwrap().is_some());
+
+        pass(10).await;
+        assert!(h.store.get_watermark("c1:a").await.unwrap().is_none());
+        assert_eq!(fake.poll_count("a"), 0);
+        h.sched.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn paused_source_does_not_block_the_startup_summary() {
+        let fake = fake_ab();
+        let since = t0() - secs(3600);
+        fake.push_poll(
+            "b",
+            ok(vec![ev("c1:run:1:completed", "run.completed", true)]),
+        );
+        let store = store_with_watermarks(&["c1:a", "c1:b"], since).await;
+        let mut h = Harness::build(factory(&fake), Some(store), config_off(&["pr.created"])).await;
+        pass(5).await;
+
+        assert_eq!(of_type(&h.drain(), "catchup.summary").len(), 1);
+        assert_eq!(fake.poll_count("a"), 0);
+        h.sched.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn paused_source_does_not_push_the_summary_since_back() {
+        let fake = fake_ab();
+        fake.push_poll(
+            "b",
+            ok(vec![ev("c1:run:1:completed", "run.completed", true)]),
+        );
+        let old = t0() - secs(7200);
+        let recent = t0() - secs(3600);
+        let store = store_with_watermarks(&["c1:a"], old).await;
+        store.set_watermark("c1:b", recent, recent).await.unwrap();
+        let mut h = Harness::build(factory(&fake), Some(store), config_off(&["pr.created"])).await;
+        pass(5).await;
+
+        let events = h.drain();
+        let summaries = of_type(&events, "catchup.summary");
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(
+            summaries[0].data["sinceUtc"],
+            recent.to_rfc3339_opts(SecondsFormat::Millis, true)
+        );
+        h.sched.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn startup_settles_without_a_poll_when_only_a_paused_source_has_a_watermark() {
+        let fake = fake_ab();
+        fake.hold_polls("a");
+        let store = store_with_watermark("c1:a", t0() - secs(3600)).await;
+        let h = Harness::build(factory(&fake), Some(store), config_off(&["pr.created"])).await;
+
+        assert!(*h.sched.startup_settled().borrow());
+        h.sched.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn paused_at_startup_with_a_watermark_seeds_after_an_events_only_resume() {
+        let fake = fake_ab();
+        let store = store_with_watermark("c1:a", t0() - secs(3600)).await;
+        let h = Harness::build(factory(&fake), Some(store), config_off(&["pr.created"])).await;
+        pass(5).await;
+        assert_eq!(fake.poll_count("a"), 0);
+
+        h._config_tx.send_replace(Arc::new(config()));
+        pass(10).await;
+
+        let calls = fake.poll_calls("a");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].watermark, None);
+        assert!(!calls[0].catch_up);
+        h.sched.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pausing_while_the_connection_is_gated_still_clears_the_watermark() {
+        let fake = fake_ab();
+        fake.set_identify_error(Some(ProviderError::MissingCredentials));
+        let store = store_with_watermark("c1:a", t0() - secs(3600)).await;
+        let h = Harness::build(factory(&fake), Some(store), config_off(&["pr.created"])).await;
+        pass(25).await;
+        assert_eq!(h.sched.statuses()[0].auth_state, AuthState::Missing);
+        assert!(h.store.get_watermark("c1:a").await.unwrap().is_none());
+
+        fake.set_identify_error(None);
+        h._config_tx.send_replace(Arc::new(config()));
+        h.sched.connection("c1").unwrap().resume();
+        pass(1).await;
+
+        let calls = fake.poll_calls("a");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].watermark, None);
+        assert!(!calls[0].catch_up);
+        h.sched.shutdown().await;
+    }
+
+    /// Delegates to a store, but the first `failures` calls to `clear_watermark` fail.
+    struct FailingClear {
+        inner: Arc<dyn Store>,
+        failures: AtomicUsize,
+    }
+
+    impl Store for FailingClear {
+        fn clear_watermark<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), StoreError>> {
+            let failed = self
+                .failures
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .is_ok();
+            if failed {
+                let err = std::io::Error::other("clear failed");
+                return Box::pin(async move { Err(StoreError::Backend(Box::new(err))) });
+            }
+            self.inner.clear_watermark(key)
+        }
+        fn insert_event_if_new<'a>(
+            &'a self,
+            e: &'a Event,
+        ) -> BoxFuture<'a, Result<Option<u64>, StoreError>> {
+            self.inner.insert_event_if_new(e)
+        }
+        fn get_event<'a>(
+            &'a self,
+            id: &'a str,
+        ) -> BoxFuture<'a, Result<Option<Event>, StoreError>> {
+            self.inner.get_event(id)
+        }
+        fn unviewed<'a>(&'a self, limit: u32) -> BoxFuture<'a, Result<Vec<Event>, StoreError>> {
+            self.inner.unviewed(limit)
+        }
+        fn unviewed_count<'a>(&'a self) -> BoxFuture<'a, Result<u32, StoreError>> {
+            self.inner.unviewed_count()
+        }
+        fn mark_viewed<'a>(&'a self, ids: &'a [String]) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.inner.mark_viewed(ids)
+        }
+        fn mark_all_viewed<'a>(&'a self) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.inner.mark_all_viewed()
+        }
+        fn events_since<'a>(
+            &'a self,
+            since: DateTime<Utc>,
+            limit: u32,
+        ) -> BoxFuture<'a, Result<Vec<Event>, StoreError>> {
+            self.inner.events_since(since, limit)
+        }
+        fn get_watermark<'a>(
+            &'a self,
+            key: &'a str,
+        ) -> BoxFuture<'a, Result<Option<Watermark>, StoreError>> {
+            self.inner.get_watermark(key)
+        }
+        fn set_watermark<'a>(
+            &'a self,
+            key: &'a str,
+            synced: DateTime<Utc>,
+            success: DateTime<Utc>,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.inner.set_watermark(key, synced, success)
+        }
+        fn get_snapshot_json<'a>(
+            &'a self,
+            key: &'a str,
+        ) -> BoxFuture<'a, Result<Option<serde_json::Value>, StoreError>> {
+            self.inner.get_snapshot_json(key)
+        }
+        fn put_snapshot_json<'a>(
+            &'a self,
+            key: &'a str,
+            value: serde_json::Value,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.inner.put_snapshot_json(key, value)
+        }
+        fn record_hook_run<'a>(&'a self, run: HookRun) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.inner.record_hook_run(run)
+        }
+        fn get_ui_state<'a>(
+            &'a self,
+            key: &'a str,
+        ) -> BoxFuture<'a, Result<Option<String>, StoreError>> {
+            self.inner.get_ui_state(key)
+        }
+        fn set_ui_state<'a>(
+            &'a self,
+            key: &'a str,
+            value: &'a str,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.inner.set_ui_state(key, value)
+        }
+        fn prune<'a>(&'a self, older_than_days: u32) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.inner.prune(older_than_days)
+        }
+        fn events_after_seq<'a>(
+            &'a self,
+            after: u64,
+            limit: u32,
+        ) -> BoxFuture<'a, Result<Vec<Event>, StoreError>> {
+            self.inner.events_after_seq(after, limit)
+        }
+        fn latest_seq<'a>(&'a self) -> BoxFuture<'a, Result<u64, StoreError>> {
+            self.inner.latest_seq()
+        }
+        fn oldest_seq<'a>(&'a self) -> BoxFuture<'a, Result<Option<u64>, StoreError>> {
+            self.inner.oldest_seq()
+        }
+        fn query_subjects<'a>(
+            &'a self,
+            query: &'a EventQuery,
+            offset: u32,
+            limit: u32,
+        ) -> BoxFuture<'a, Result<Vec<SubjectGroup>, StoreError>> {
+            self.inner.query_subjects(query, offset, limit)
+        }
+        fn query_events<'a>(
+            &'a self,
+            query: &'a EventQuery,
+            before: Option<&'a EventCursor>,
+            limit: u32,
+        ) -> BoxFuture<'a, Result<Vec<Event>, StoreError>> {
+            self.inner.query_events(query, before, limit)
+        }
+        fn distinct_values<'a>(
+            &'a self,
+            connection: Option<&'a str>,
+            path: &'a str,
+            limit: u32,
+        ) -> BoxFuture<'a, Result<Vec<ValueCount>, StoreError>> {
+            self.inner.distinct_values(connection, path, limit)
+        }
+        fn hook_runs<'a>(
+            &'a self,
+            query: &'a HookRunQuery,
+        ) -> BoxFuture<'a, Result<Vec<HookRunRecord>, StoreError>> {
+            self.inner.hook_runs(query)
+        }
+        fn hook_last_runs<'a>(&'a self) -> BoxFuture<'a, Result<Vec<HookRunRecord>, StoreError>> {
+            self.inner.hook_last_runs()
+        }
+        fn store_id<'a>(&'a self) -> BoxFuture<'a, Result<String, StoreError>> {
+            self.inner.store_id()
+        }
     }
 }

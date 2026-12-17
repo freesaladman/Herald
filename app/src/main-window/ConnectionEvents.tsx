@@ -5,7 +5,7 @@ import {
   type EventSettingValue,
   type EventTypes,
 } from "../api";
-import { errorMessage } from "../pane/ConnectionWizard";
+import { errorMessage, useEscape } from "../pane/ConnectionWizard";
 import { SubHeader } from "../pane/SubHeader";
 import { DelayedLoading } from "./DelayedLoading";
 import { EventTypesEditor } from "./EventTypesEditor";
@@ -66,6 +66,8 @@ export function ConnectionEvents({
       live = false;
     };
   }, [provider, connectionId, apply]);
+
+  useEscape(onClose);
 
   const dirty = !sameMap(value, saved);
 

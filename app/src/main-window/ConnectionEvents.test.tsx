@@ -125,4 +125,11 @@ describe("ConnectionEvents", () => {
     );
     expect(onClose).toHaveBeenCalled();
   });
+
+  it("calls onClose on Escape", async () => {
+    const { onClose } = setup();
+    await screen.findByRole("button", { name: "Back to connections" });
+    await userEvent.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

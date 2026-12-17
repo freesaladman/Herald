@@ -49,7 +49,7 @@ port = 0  # 0 = pick a free port; the port and token are written to stream.json
 
 # Connections. Herald needs at least one to watch anything.
 # `id` is lowercase letters, digits and dashes; it keys secrets and watermarks.
-# Keys other than id, provider, enabled, auth and bots are provider-specific.
+# Keys other than id, provider, enabled, auth, bots, notify and events are provider-specific.
 #
 # [[connections]]
 # id = "work"

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use globset::GlobMatcher;
 use serde_json::Value;
 
-use crate::config::{Config, NotifyConfig, build_glob, resolve_level};
+use crate::config::{Config, EventSetting, NotifyConfig, build_glob, resolve_level};
 use crate::event::{ActorKind, Category, Event, Level, Severity, event_types as t};
 use crate::hooks::CompiledHookFilter;
 use crate::provider::Identity;
@@ -15,6 +15,8 @@ pub struct Classifier {
     bots: BTreeMap<String, Vec<GlobMatcher>>,
     notify: NotifyConfig,
     connection_notify: BTreeMap<String, NotifyConfig>,
+    /// Per connection id, then event type. Values that fail to parse are left out.
+    events: BTreeMap<String, BTreeMap<String, EventSetting>>,
     rules: Vec<(CompiledHookFilter, Level)>,
 }
 
@@ -57,6 +59,18 @@ impl Classifier {
                 .iter()
                 .map(|c| (c.id.clone(), c.notify.clone()))
                 .collect(),
+            events: config
+                .connections
+                .iter()
+                .map(|c| {
+                    let settings = c
+                        .events
+                        .keys()
+                        .filter_map(|ty| Some((ty.clone(), c.event_setting(ty)?)))
+                        .collect();
+                    (c.id.clone(), settings)
+                })
+                .collect(),
             rules: config
                 .notify
                 .rules
@@ -67,6 +81,20 @@ impl Classifier {
                 })
                 .collect(),
         }
+    }
+
+    /// True when the event's connection turns its type off, so it is dropped before classify and storage. Test events and core types are never off.
+    pub fn is_off(&self, e: &Event) -> bool {
+        !e.test
+            && !t::CORE.contains(&e.event_type.as_str())
+            && self.event_setting(e) == Some(EventSetting::Off)
+    }
+
+    fn event_setting(&self, e: &Event) -> Option<EventSetting> {
+        self.events
+            .get(&e.connection.id)?
+            .get(&e.event_type)
+            .copied()
     }
 
     pub fn classify(&self, e: &mut Event) {
@@ -104,16 +132,20 @@ impl Classifier {
         let level = match e.event_type.as_str() {
             t::AUTH_FAILED | t::SOURCE_DISABLED | t::CATCHUP_SUMMARY => Level::Alert,
             t::RECORD_ACTIVATED | t::TIMER_FIRED => Level::Pane,
-            ty => self.rule_level(e).unwrap_or_else(|| {
-                Category::of(ty).map_or(Level::Alert, |category| {
-                    resolve_level(
-                        &self.notify,
-                        self.connection_notify.get(&e.connection.id),
-                        category,
-                        e.via_group,
-                    )
-                })
-            }),
+            ty => match self.event_setting(e) {
+                Some(EventSetting::Level(l)) => l,
+                // Off never reaches here through the bus (`is_off` drops it first), so it falls through like unset.
+                _ => self.rule_level(e).unwrap_or_else(|| {
+                    Category::of(ty).map_or(Level::Alert, |category| {
+                        resolve_level(
+                            &self.notify,
+                            self.connection_notify.get(&e.connection.id),
+                            category,
+                            e.via_group,
+                        )
+                    })
+                }),
+            },
         };
         match e.actor.kind {
             ActorKind::Me | ActorKind::Bot => level.at_most(Level::Pane),
@@ -931,5 +963,85 @@ level = \"ignore\"
             level_of(&c, event(t::PR_CREATED, "x", "Pat")),
             (Level::Alert, true)
         );
+    }
+
+    #[test]
+    fn per_type_level_beats_rules_and_falls_through_when_unset() {
+        let c = classifier_with_conn(
+            "[[notify.rules]]
+on = [\"pr.*\"]
+level = \"alert\"
+",
+            "events = { \"pr.created\" = \"ignore\", \"pr.completed\" = \"off\" }",
+        );
+        assert_eq!(
+            level_of(&c, event(t::PR_CREATED, "x", "Pat")),
+            (Level::Ignore, false)
+        );
+        // Unset type falls through to the matching rule.
+        assert_eq!(
+            level_of(&c, event(t::PR_COMMENT_ADDED, "x", "Pat")),
+            (Level::Alert, true)
+        );
+        // Off is not a level: it falls through too.
+        assert_eq!(
+            level_of(&c, event(t::PR_COMPLETED, "x", "Pat")),
+            (Level::Alert, true)
+        );
+        // Another connection has no per-type setting.
+        let mut other = event(t::PR_CREATED, "x", "Pat");
+        other.connection.id = "conn-b".into();
+        assert_eq!(level_of(&c, other), (Level::Alert, true));
+    }
+
+    #[test]
+    fn per_type_level_falls_through_to_category_and_is_still_capped() {
+        let c = classifier_with_conn(
+            "[notify]
+pr = \"pane\"
+",
+            "events = { \"pr.created\" = \"alert\" }",
+        );
+        assert_eq!(
+            level_of(&c, event(t::PR_CREATED, "x", "Pat")),
+            (Level::Alert, true)
+        );
+        assert_eq!(
+            level_of(&c, event(t::PR_COMMENT_ADDED, "x", "Pat")),
+            (Level::Pane, false)
+        );
+        assert_eq!(
+            level_of(&c, event(t::PR_CREATED, "me-id", "Me")),
+            (Level::Pane, false)
+        );
+    }
+
+    #[test]
+    fn is_off_applies_to_the_configured_connection_and_type_only() {
+        let c = classifier_with_conn(
+            "",
+            "events = { \"pr.created\" = \"off\", \"pr.completed\" = \"pane\" }",
+        );
+        assert!(c.is_off(&event(t::PR_CREATED, "x", "Pat")));
+        assert!(!c.is_off(&event(t::PR_COMPLETED, "x", "Pat")));
+        assert!(!c.is_off(&event(t::PR_COMMENT_ADDED, "x", "Pat")));
+
+        let mut other = event(t::PR_CREATED, "x", "Pat");
+        other.connection.id = "conn-b".into();
+        assert!(!c.is_off(&other));
+
+        let mut test = event(t::PR_CREATED, "x", "Pat");
+        test.test = true;
+        assert!(!c.is_off(&test));
+
+        // Validation rejects core types here, so build the config by hand.
+        let mut cfg =
+            Config::from_toml_str("[[connections]]\nid = \"conn-a\"\nprovider = \"fake\"\n")
+                .unwrap();
+        cfg.connections[0]
+            .events
+            .insert(t::TIMER_FIRED.into(), "off".into());
+        let c = Classifier::new(&cfg, &BTreeMap::new());
+        assert!(!c.is_off(&event(t::TIMER_FIRED, "x", "Pat")));
     }
 }

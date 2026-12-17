@@ -493,6 +493,10 @@ input[type="checkbox"] {
   cursor: pointer;
 }
 
+.settings-box .wizard {
+  padding: 12px 0;
+}
+
 .advanced .wizard {
   padding: 8px 0 0;
 }
@@ -535,7 +539,7 @@ input[type="checkbox"] {
 
 .settings-head {
   width: 100%;
-  padding-left: 12px;
+  padding-left: 0;
   font: inherit;
   text-align: left;
   color: var(--text);
@@ -549,20 +553,11 @@ input[type="checkbox"] {
   color: var(--strong);
 }
 
-.settings-head .settings-title {
-  flex: 1;
-  min-width: 0;
+.settings-context {
+  padding: 12px 0 4px;
   overflow: hidden;
-  font-size: inherit;
-  font-weight: 400;
-  color: var(--text);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.settings-head .settings-title strong {
-  font-weight: 600;
-  color: var(--strong);
 }
 
 .card-list {
@@ -1916,4 +1911,48 @@ body[data-route="main"] .wizard-card {
 body[data-route="main"] .wizard-card:hover {
   border-color: var(--accent);
   background: var(--selected-row);
+}
+
+/* Event types editor (connection events) */
+.main-window .event-types {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.main-window .event-types-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.main-window .event-types-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 32px;
+}
+
+.main-window .event-types-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.main-window .event-types-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border-3);
+}
+
+.main-window .event-types-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.main-window .event-types-stored {
+  min-width: 3ch;
+  text-align: right;
 }

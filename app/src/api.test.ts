@@ -102,6 +102,24 @@ describe("command wrappers", () => {
       { heightLogical: 80 },
     ],
     ["hidePane", () => api.hidePane(), "hide_pane", undefined],
+    [
+      "getEventTypes",
+      () => api.getEventTypes("p", "c"),
+      "get_event_types",
+      { provider: "p", connectionId: "c" },
+    ],
+    [
+      "getEventTypes without a connection",
+      () => api.getEventTypes("p"),
+      "get_event_types",
+      { provider: "p", connectionId: null },
+    ],
+    [
+      "setConnectionEvents",
+      () => api.setConnectionEvents("c", { "a.b": "off" }),
+      "set_connection_events",
+      { id: "c", events: { "a.b": "off" } },
+    ],
     ["listEventTypes", () => api.listEventTypes(), "list_event_types", undefined],
   ])("%s invokes the right command and args", async (_n, run, cmd, args) => {
     const calls = record();

@@ -154,7 +154,12 @@ impl WatchSource {
         let cur = doc.pointer(&self.settings.path).ok_or_else(|| {
             ProviderError::Transient(format!("path {} not found in response", self.settings.path))
         })?;
-        let prev: Option<WatchState> = ctx.snapshots.get(SNAPSHOT_STATE).await?;
+        // No watermark means seed: record the value without diffing against stale state.
+        let prev: Option<WatchState> = if ctx.watermark.is_none() {
+            None
+        } else {
+            ctx.snapshots.get(SNAPSHOT_STATE).await?
+        };
         let (state, step) = evaluate(&self.settings.rule, &self.settings.path, prev.as_ref(), cur)?;
         let events = match (step, prev.as_ref()) {
             (Some(step), Some(p)) => vec![self.event(ctx, step, &p.value, cur)],

@@ -9,6 +9,7 @@ import {
   type AuthState,
   type ConnectionStatus,
 } from "../api";
+import { ConnectionEvents } from "../main-window/ConnectionEvents";
 import { ConnectionWizard, errorMessage, useEscape } from "./ConnectionWizard";
 import { SubHeader } from "./SubHeader";
 
@@ -79,12 +80,14 @@ function ConnectionCard({
   providerName,
   secretsNative,
   onEdit,
+  onEvents,
   onRemove,
 }: {
   connection: ConnectionStatus;
   providerName: string;
   secretsNative: boolean;
   onEdit: () => void;
+  onEvents: () => void;
   onRemove: () => void;
 }) {
   const [secret, setSecretValue] = useState("");
@@ -240,6 +243,14 @@ function ConnectionCard({
         >
           edit
         </button>
+        <button
+          type="button"
+          className="conn-link"
+          aria-label="Events"
+          onClick={onEvents}
+        >
+          events
+        </button>
         {!isAzcli && !showSecretForm && (
           <button
             type="button"
@@ -301,6 +312,7 @@ export function Connections({
         ? { editId: initialEditId }
         : null,
   );
+  const [eventsFor, setEventsFor] = useState<ConnectionStatus | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Fresher list fetched after a change; dropped once the parent's list updates.
@@ -356,22 +368,31 @@ export function Connections({
     </>
   );
 
+  if (eventsFor) {
+    return (
+      <>
+        <div className="section-head">
+          <h1 className="page-head">{heading}</h1>
+        </div>
+        <section className="settings-box">
+          <ConnectionEvents
+            connectionId={eventsFor.id}
+            provider={eventsFor.provider}
+            providerName={names[eventsFor.provider] ?? eventsFor.provider}
+            onClose={() => setEventsFor(null)}
+          />
+        </section>
+      </>
+    );
+  }
+
   if (wizard) {
     const editor = (
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
-        <SubHeader
-          backLabel="Back to connections"
-          onBack={() => setWizard(null)}
-        >
-          {wizard.editId === null ? (
-            <>
-              <strong>new</strong> connection
-            </>
-          ) : (
-            <>
-              edit <strong>{wizard.editId}</strong> connection
-            </>
-          )}
+        <SubHeader onBack={() => setWizard(null)}>
+          {wizard.editId === null
+            ? "new connection"
+            : `edit ${wizard.editId} connection`}
         </SubHeader>
         <ConnectionWizard
           editId={wizard.editId}
@@ -429,6 +450,7 @@ export function Connections({
               providerName={names[c.provider] ?? c.provider}
               secretsNative={secretsNative}
               onEdit={() => setWizard({ editId: c.id })}
+              onEvents={() => setEventsFor(c)}
               onRemove={() => setRemoving(c.id)}
             />
           ))}

@@ -118,6 +118,12 @@ async fn watermarks(store: &dyn Store) {
         })
     );
     assert_eq!(store.get_watermark("c:other").await.unwrap(), None);
+
+    store.set_watermark("c:keep", at(2), at(2)).await.unwrap();
+    store.clear_watermark("c:prs").await.unwrap();
+    assert_eq!(store.get_watermark("c:prs").await.unwrap(), None);
+    store.clear_watermark("c:missing").await.unwrap();
+    assert!(store.get_watermark("c:keep").await.unwrap().is_some());
 }
 
 async fn snapshots(store: &dyn Store) {

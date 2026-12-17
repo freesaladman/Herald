@@ -9,7 +9,7 @@ use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::config::{Config, ConfigError, ConnectionConfig};
-use crate::event::{ConnectionRef, Event};
+use crate::event::{ConnectionRef, Event, event_types};
 use crate::secrets::SecretStore;
 use crate::store::{self, Store};
 
@@ -108,7 +108,9 @@ pub struct SyncContext {
     pub connection_config: ConnectionConfig,
     pub snapshots: ScopedSnapshots,
     pub server_now: DateTime<Utc>,
-    /// `None` means the source has never synced (seed).
+    /// `None` means the source has no sync state to diff against: a first sync, or one after
+    /// a pause cleared it. Seed contract: record current state, emit nothing, even if
+    /// snapshots from an earlier run remain.
     pub watermark: Option<DateTime<Utc>>,
     pub catch_up: bool,
 }
@@ -167,11 +169,24 @@ pub trait ProviderFactory: Send + Sync {
     /// Every source a connection of this provider polls. `[polling.sources]` keys are
     /// validated against these names.
     fn sources(&self) -> Vec<SourceInfo>;
+    /// `(source, reads_from)` pairs: `source` reads state that `reads_from` writes, so
+    /// `reads_from` keeps polling while `source` is active.
+    fn source_dependencies(&self) -> Vec<(&'static str, &'static str)> {
+        Vec::new()
+    }
     /// The `RemoteRepo::host_key` clones of this connection's repos carry, or `None`
     /// when it can't be derived (remotes are then matched without a host check).
     fn host_key(&self, _cfg: &ConnectionConfig) -> Option<String> {
         None
     }
+}
+
+fn factory_event_types(factory: &dyn ProviderFactory) -> BTreeSet<&'static str> {
+    factory
+        .sources()
+        .into_iter()
+        .flat_map(|s| s.event_types)
+        .collect()
 }
 
 /// What a factory declares about one of its sources.
@@ -306,6 +321,20 @@ impl Config {
                     format!("unknown provider '{}'", conn.provider),
                 )),
                 Some(factory) => {
+                    let known = factory_event_types(factory.as_ref());
+                    for ty in conn.events.keys() {
+                        if !known.contains(ty.as_str()) && !event_types::CORE.contains(&ty.as_str())
+                        {
+                            errors.push(ConfigError::new(
+                                format!("connections[{i}].events.{ty}"),
+                                format!(
+                                    "unknown event type for provider {}; known: {}",
+                                    conn.provider,
+                                    known.iter().copied().collect::<Vec<_>>().join(", ")
+                                ),
+                            ));
+                        }
+                    }
                     errors.extend(factory.validate(conn).into_iter().map(|e| {
                         ConfigError::new(format!("connections[{i}].{}", e.path), e.message)
                     }))
@@ -366,6 +395,7 @@ mod tests {
             auth: Default::default(),
             bots: vec![],
             notify: Default::default(),
+            events: Default::default(),
             settings: toml::Table::new(),
         }
     }
@@ -403,6 +433,40 @@ mod tests {
                 ConfigError::new("connections[1].provider", "unknown provider 'nope'"),
             ]
         );
+    }
+
+    #[test]
+    fn validate_providers_checks_event_keys_against_the_catalogue() {
+        let provider = FakeProvider::new();
+        provider.add_source("a_src", Tier::Fast);
+        provider.add_source("b_src", Tier::Slow);
+        provider.set_event_types("a_src", &["pr.updated", "pr.created"]);
+        provider.set_event_types("b_src", &["pr.created", "run.failed"]);
+        let registry = ProviderRegistry::new(vec![Arc::new(FakeProviderFactory::new(provider))]);
+        let mut conn = conn_cfg("conn-a", "fake");
+        conn.events.insert("pr.created".into(), "off".into());
+        conn.events.insert("auth.failed".into(), "off".into());
+        conn.events.insert("nope.type".into(), "off".into());
+        let config = Config {
+            connections: vec![conn],
+            ..Config::default()
+        };
+        assert_eq!(
+            config.validate_providers(&registry),
+            vec![ConfigError::new(
+                "connections[0].events.nope.type",
+                "unknown event type for provider fake; known: pr.created, pr.updated, run.failed"
+            )]
+        );
+    }
+
+    #[test]
+    fn fake_factory_reports_the_declared_source_dependencies() {
+        let provider = FakeProvider::new();
+        let factory = FakeProviderFactory::new(provider.clone());
+        assert!(factory.source_dependencies().is_empty());
+        provider.set_source_dependencies(&[("b_src", "a_src")]);
+        assert_eq!(factory.source_dependencies(), vec![("b_src", "a_src")]);
     }
 
     #[test]

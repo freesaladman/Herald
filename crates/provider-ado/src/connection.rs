@@ -177,6 +177,20 @@ impl ProviderFactory for AdoProviderFactory {
         )))
     }
 
+    fn source_dependencies(&self) -> Vec<(&'static str, &'static str)> {
+        vec![
+            ("pr_discovery", "pr_lifecycle"),
+            ("pr_threads", "pr_lifecycle"),
+            ("pr_threads", "pr_discovery"),
+            ("pr_reviews", "pr_lifecycle"),
+            ("pr_reviews", "pr_discovery"),
+            ("pr_policies", "pr_lifecycle"),
+            ("pipelines", "pr_lifecycle"),
+            ("pipelines", "branches"),
+            ("releases", "pipelines"),
+        ]
+    }
+
     fn sources(&self) -> Vec<SourceInfo> {
         let info = |name, tier, event_types: &[&'static str]| SourceInfo {
             name,
@@ -478,6 +492,19 @@ mod tests {
             "[[connections]]\nid = \"c1\"\nprovider = \"ado\"\nauth = {{ method = \"{auth}\" }}\n{extra}\n"
         );
         Config::from_toml_str(&text).unwrap().connections.remove(0)
+    }
+
+    #[test]
+    fn source_dependencies_name_declared_sources() {
+        let factory = AdoProviderFactory;
+        let names: Vec<&str> = factory.sources().iter().map(|s| s.name).collect();
+        let deps = factory.source_dependencies();
+        assert_eq!(deps.len(), 9);
+        assert!(deps.contains(&("releases", "pipelines")));
+        for (source, reads_from) in deps {
+            assert!(names.contains(&source), "{source}");
+            assert!(names.contains(&reads_from), "{reads_from}");
+        }
     }
 
     #[test]

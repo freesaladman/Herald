@@ -204,6 +204,25 @@ export interface ProviderDescriptor {
   botsHelp: string;
 }
 
+export type EventSettingValue = "off" | "ignore" | "pane" | "alert";
+
+export interface EventTypeRow {
+  type: string;
+  category: string;
+  sources: string[];
+  setting: EventSettingValue | null;
+  defaultLevel: "alert" | "pane" | "ignore";
+  ruleCount: number;
+  stored: number;
+}
+
+export interface EventTypes {
+  provider: string;
+  connectionId: string | null;
+  types: EventTypeRow[];
+  pausedSources: string[];
+}
+
 export interface ConnectionDraft {
   id: string;
   provider: string;
@@ -211,6 +230,7 @@ export interface ConnectionDraft {
   authMethod: string;
   bots: string[];
   settings: Record<string, string | string[]>;
+  events?: Record<string, EventSettingValue>;
 }
 
 export type MainSection = "events" | "hooks" | "settings";
@@ -354,6 +374,15 @@ export const testConnection = (connectionId: string) =>
   call<Identity>("test_connection", { connectionId });
 export const listProviders = () => call<ProviderDescriptor[]>("list_providers");
 export const listEventTypes = () => call<string[]>("list_event_types");
+export const getEventTypes = (provider: string, connectionId?: string) =>
+  call<EventTypes>("get_event_types", {
+    provider,
+    connectionId: connectionId ?? null,
+  });
+export const setConnectionEvents = (
+  id: string,
+  events: Record<string, EventSettingValue>,
+) => call<void>("set_connection_events", { id, events });
 export const getConnectionDraft = (id: string) =>
   call<ConnectionDraft>("get_connection_draft", { id });
 export const testDraftConnection = (

@@ -77,7 +77,7 @@ Tray menu: Open Herald (the main window), Open (the pane), Snooze (30 min, 1 hou
 Herald has two surfaces.
 
 - **Pane** (tray "Open"): the inbox of unviewed records. Mark records viewed, see banners (no connections, a connection that needs credentials, a disabled source, a config error), the update footer, and a single **app** button that opens the main window (events). Banners deep-link into settings for that connection (or the add-connection wizard).
-- **Main window** (tray "Open Herald", or the pane's **app** button): three views, `events | hooks | settings`. Settings is one page with `# personalization` (the theme toggle) and `# connections` (the connections list and the add-connection wizard, where you add, edit, store credentials for and test connections). A health strip at the top right shows a dot per connection by auth state; click one to open that connection in settings.
+- **Main window** (tray "Open Herald", or the pane's **app** button): three views, `events | hooks | settings`. Settings is one page with `# personalization` (the theme toggle) and `# connections` (the connections list and the add-connection wizard, where you add, edit, store credentials for and test connections). A connection card's **events** action opens a per-connection panel: event types by category, each with an off / ignore / pane / alert control, stored counts, a hint when `[[notify.rules]]` also apply, a "Polling paused: ..." note and group actions. The wizard has an optional Events step for the same choice. A health strip at the top right shows a dot per connection by auth state; click one to open that connection in settings.
 
 ### Events
 
@@ -135,6 +135,14 @@ projects = []               # empty = all projects in the organization
 ```
 
 You can add several connections (for example two organizations, or one Azure DevOps and one Sentry).
+
+Any connection can set `events` to choose, per event type, what happens to it. Keys must be types that connection's provider declares, and values are `off`, `ignore`, `pane` or `alert`:
+
+```toml
+events = { "branch.pushed" = "off", "pr.vote.changed" = "pane" }
+```
+
+An unknown type, a core system type (`auth.failed`, `source.disabled`, `catchup.summary`, `record.activated`, `timer.fired`) or another value is a config error. See [What is tracked and what alerts](#what-is-tracked-and-what-alerts) for how it combines with the other levels.
 
 For Sentry, use `provider = "sentry"`:
 
@@ -264,7 +272,7 @@ notify = { pr = "alert", group = { approval = "ignore" } }
 - A connection can override with `notify = { ... }` (same keys, including a `group` table).
 - Lookup order, first match wins: connection group, connection, global group, global, then `alert`. The group steps apply only to `viaGroup` events. With the example above, on `oss` a group approval is `ignore` (connection group), a group `pr` event is `alert` (the connection's `pr` beats the global group's `pr`) and a direct `run` event is `ignore` (global). On other connections a group `pr` event is `ignore` (global group). A category unset at every step is `alert`.
 
-Level rules (`[[notify.rules]]`) set the level of events by type and content, before the lookup above:
+Level rules (`[[notify.rules]]`) set the level of events by type and content, before the lookup above. A connection's `events` table (see [Add a connection](#1-add-a-connection)) sits above both.
 
 ```toml
 [notify]
@@ -305,6 +313,18 @@ level = "pane"
 - The own and bot cap applies after a rule: a bot reply matched as `alert` lands in the pane, and your own actions never toast or show in the pane. Hooks run for `alert` and `pane`, not `ignore`.
 - Rules are global. For one connection use `match = { "connection.id" = "..." }`; `notify.rules` under a connection is a config error. An unknown key in a rule is a parse error.
 - A policy whose first observed state is already a failure has no `previousState`, so a rule on `data.previousState` does not match it.
+
+The full order, first match wins:
+
+1. `events` `off`: the event is dropped before it is stored. It never reaches the events view, pane, toasts, hooks or stream.
+2. the connection's per-type `events` level.
+3. `[[notify.rules]]`.
+4. the category lookup (connection group, connection, global group, global).
+5. `alert`.
+
+The cap for your own actions and bots applies last. Test events (`herald emit-test`) are never dropped by `off`, but a per-type level still applies to them.
+
+If every type a source declares is `off` for a connection, and no active source reads that source's state, the source is not polled. Its watermark is cleared while paused, so turning a type back on starts fresh with no backfill. Changing only `events` applies live, without reconnecting.
 
 Other rules:
 
@@ -735,7 +755,7 @@ Limits: 16 authenticated clients, 64 KiB per message, 3 s to complete the handsh
 
 All provider-specific code lives outside `herald-core`.
 
-1. Create a crate that depends on `herald-core` and implements `ProviderFactory` (kind, secret label, config validation, `connect`, `parse_remote` for git remotes), `Connection` (identity, server time, `sources()`, `credentials_changed`) and one or more `Source`s (a tier: Fast, Pr or Slow, and `poll` returning events). Follow the rules in `herald_core::provider`: use the connection's server time for windows and watermarks, set `catch_up` and `connection` on every event, leave severity, alert and `local` to the core, and use stable event ids that start with the connection id.
+1. Create a crate that depends on `herald-core` and implements `ProviderFactory` (kind, secret label, config validation, `connect`, `parse_remote` for git remotes), `Connection` (identity, server time, `sources()`, `credentials_changed`) and one or more `Source`s (a tier: Fast, Pr or Slow, and `poll` returning events). Follow the rules in `herald_core::provider`: use the connection's server time for windows and watermarks, set `catch_up` and `connection` on every event, leave severity, alert and `local` to the core, and use stable event ids that start with the connection id. `SourceInfo.event_types` lists the types a source can emit and decides which keys a connection's `events` accepts. `ProviderFactory::source_dependencies` must list `(source, reads_from)` pairs for any source that reads another's snapshots, so it keeps polling while the other is wanted. With no watermark a source must seed: record its state and emit nothing.
 2. Register the factory where the registry is built, in the app (`app/src-tauri`) and the CLI (`crates/cli`): `ProviderRegistry::new(vec![Arc::new(MyFactory), ...])`.
 3. Use `herald_core::testing::FakeProvider` as the model for tests. `herald-provider-sentry` is a second, small example (one source).
 

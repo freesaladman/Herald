@@ -21,6 +21,7 @@ type PollResult = Result<PollOutcome, ProviderError>;
 struct SourceScript {
     name: &'static str,
     tier: Tier,
+    event_types: Vec<&'static str>,
     queue: VecDeque<PollResult>,
     calls: Vec<SyncContext>,
     hold: tokio::sync::watch::Sender<bool>,
@@ -41,6 +42,7 @@ struct State {
     connect_error: Option<ProviderError>,
     scopes: Vec<(String, Result<Vec<ScopeOption>, ProviderError>)>,
     scope_calls: Vec<String>,
+    source_dependencies: Vec<(&'static str, &'static str)>,
 }
 
 /// Cloneable handle onto the shared script of a fake provider. Every factory,
@@ -79,6 +81,7 @@ impl FakeProvider {
                 connect_error: None,
                 scopes: Vec::new(),
                 scope_calls: Vec::new(),
+                source_dependencies: Vec::new(),
             })),
         }
     }
@@ -100,10 +103,22 @@ impl FakeProvider {
         self.lock().sources.push(SourceScript {
             name,
             tier,
+            event_types: Vec::new(),
             queue: VecDeque::new(),
             calls: Vec::new(),
             hold: tokio::sync::watch::channel(false).0,
         });
+    }
+
+    /// Declares the event types `source` emits. Panics if the source is not registered.
+    pub fn set_event_types(&self, source: &str, types: &[&'static str]) {
+        let found = self.with_source(source, |s| s.event_types = types.to_vec());
+        assert!(found.is_some(), "fake source '{source}' not registered");
+    }
+
+    /// Declares the `(source, reads_from)` pairs the factory reports.
+    pub fn set_source_dependencies(&self, pairs: &[(&'static str, &'static str)]) {
+        self.lock().source_dependencies = pairs.to_vec();
     }
 
     /// Queues the result of the next unconsumed poll of `source`. An empty queue
@@ -306,9 +321,13 @@ impl ProviderFactory for FakeProviderFactory {
             .map(|s| SourceInfo {
                 name: s.name,
                 tier: s.tier,
-                event_types: Vec::new(),
+                event_types: s.event_types.clone(),
             })
             .collect()
+    }
+
+    fn source_dependencies(&self) -> Vec<(&'static str, &'static str)> {
+        self.provider.lock().source_dependencies.clone()
     }
 
     /// Parses `fake://{host}/{namespace}/{repo}`.

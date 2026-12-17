@@ -3,6 +3,7 @@
 //! build.rs lists every command in the app manifest, so each window may call only what its
 //! capability grants (capabilities/default.json for the pane, toast.json for the toast).
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -13,11 +14,13 @@ use herald_core::config::{Config, ConfigError, ConnectionConfig};
 use herald_core::config_edit::{self, ConnectionDraft};
 use herald_core::engine::Engine;
 use herald_core::event::{Actor, ActorKind, Event, event_types, ids};
+use herald_core::event_catalog::{EventCatalogue, EventTypeInfo, event_types_for};
 use herald_core::provider::{
     Identity, ProviderDescriptor, ProviderError, ProviderRegistry, ScopeOption,
 };
 use herald_core::scheduler::ConnectionStatus;
 use herald_core::secrets::SecretStore;
+use herald_core::store::ValueCount;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::{Notify, watch};
@@ -626,6 +629,94 @@ pub fn list_event_types() -> Vec<String> {
     all_event_types(&build_registry())
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventTypeRow {
+    #[serde(flatten)]
+    info: EventTypeInfo,
+    stored: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventTypes {
+    provider: String,
+    connection_id: Option<String>,
+    types: Vec<EventTypeRow>,
+    paused_sources: Vec<String>,
+}
+
+/// Joins the catalogue with stored counts; a type with no stored events counts 0.
+fn event_types_response(catalogue: EventCatalogue, stored: &[ValueCount]) -> EventTypes {
+    let types = catalogue
+        .types
+        .into_iter()
+        .map(|info| {
+            let stored = stored
+                .iter()
+                .find(|v| v.value == info.event_type)
+                .map_or(0, |v| v.count);
+            EventTypeRow { info, stored }
+        })
+        .collect();
+    EventTypes {
+        provider: catalogue.provider,
+        connection_id: catalogue.connection_id,
+        types,
+        paused_sources: catalogue.paused_sources,
+    }
+}
+
+fn catalogue_for(
+    config: &Config,
+    registry: &ProviderRegistry,
+    provider: &str,
+    connection_id: Option<&str>,
+) -> Result<EventCatalogue, String> {
+    event_types_for(config, registry, provider, connection_id).ok_or_else(|| match connection_id {
+        Some(id) => format!("Unknown provider \"{provider}\" or connection \"{id}\""),
+        None => format!("Unknown provider \"{provider}\""),
+    })
+}
+
+#[tauri::command]
+pub async fn get_event_types(
+    engine_h: State<'_, EngineHandle>,
+    provider: String,
+    connection_id: Option<String>,
+) -> Result<EventTypes, String> {
+    let engine = engine(&engine_h)?;
+    let catalogue = catalogue_for(
+        &engine.config(),
+        &build_registry(),
+        &provider,
+        connection_id.as_deref(),
+    )?;
+    let stored = match &connection_id {
+        Some(id) => engine
+            .store()
+            .distinct_values(Some(id), "type", 500)
+            .await
+            .map_err(|e| e.to_string())?,
+        None => Vec::new(),
+    };
+    Ok(event_types_response(catalogue, &stored))
+}
+
+#[tauri::command]
+pub fn set_connection_events(
+    app: AppHandle,
+    engine_h: State<'_, EngineHandle>,
+    id: String,
+    events: BTreeMap<String, String>,
+) -> Result<(), String> {
+    let engine = engine(&engine_h)?;
+    config_edit::set_connection_events(&config_path(&engine), &id, &events, &build_registry())
+        .map_err(|e| format_config_errors(&e))?;
+    reload_config_if_changed(&app);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn get_connection_draft(
     engine_h: State<'_, EngineHandle>,
@@ -757,6 +848,60 @@ pub fn hide_pane(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn event_types_response_joins_stored_counts_and_pins_json_shape() {
+        let catalogue = EventCatalogue {
+            provider: "p".into(),
+            connection_id: None,
+            types: vec![
+                EventTypeInfo {
+                    event_type: "a.one".into(),
+                    category: "a".into(),
+                    sources: vec!["s".into()],
+                    setting: Some("off".into()),
+                    default_level: "pane".into(),
+                    rule_count: 2,
+                },
+                EventTypeInfo {
+                    event_type: "a.two".into(),
+                    category: "a".into(),
+                    sources: vec![],
+                    setting: None,
+                    default_level: "alert".into(),
+                    rule_count: 0,
+                },
+            ],
+            paused_sources: vec!["s".into()],
+        };
+        let stored = [ValueCount {
+            value: "a.one".into(),
+            count: 7,
+        }];
+        let json = serde_json::to_value(event_types_response(catalogue, &stored)).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "provider": "p",
+                "connectionId": null,
+                "types": [
+                    { "type": "a.one", "category": "a", "sources": ["s"], "setting": "off",
+                      "defaultLevel": "pane", "ruleCount": 2, "stored": 7 },
+                    { "type": "a.two", "category": "a", "sources": [], "setting": null,
+                      "defaultLevel": "alert", "ruleCount": 0, "stored": 0 },
+                ],
+                "pausedSources": ["s"],
+            })
+        );
+    }
+
+    #[test]
+    fn catalogue_for_unknown_provider_is_an_error() {
+        let config = Config::default();
+        let err = catalogue_for(&config, &build_registry(), "nope", None).unwrap_err();
+        assert!(err.contains("nope"));
+        assert!(catalogue_for(&config, &build_registry(), "nope", Some("c1")).is_err());
+    }
 
     #[test]
     fn all_event_types_is_sorted_unique_and_includes_core_and_providers() {
@@ -967,6 +1112,7 @@ mod tests {
             enabled: true,
             auth_method: "pat".into(),
             bots: vec![],
+            events: Default::default(),
             settings: std::collections::BTreeMap::from([(
                 "organization".to_string(),
                 serde_json::json!(org),

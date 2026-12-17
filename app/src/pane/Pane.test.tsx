@@ -239,18 +239,40 @@ describe("Pane", () => {
     expect(await screen.findByText("No connections yet.")).toBeInTheDocument();
   });
 
-  it("opens the connection wizard from the no-connections banner", async () => {
-    setup([], makeUi({ connections: [] }));
-    render(<Pane />);
-    await screen.findByText("No connections yet.");
-    await userEvent.click(
-      screen.getByRole("button", { name: "Add connection" }),
+  it("deep-links banners and header buttons into the main window", async () => {
+    const calls = setup(
+      [],
+      makeUi({
+        connections: [
+          makeConnection({ id: "a", authState: "missing" }),
+          makeConnection({ id: "b", authState: "invalid" }),
+        ],
+      }),
     );
-    expect(
-      await screen.findByRole("button", { name: "Cancel" }),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
-    expect(screen.queryByText("No connections yet.")).toBeNull();
+    const { unmount } = render(<Pane />);
+    const user = userEvent.setup();
+    const navs = () =>
+      calls.filter((c) => c.cmd === "open_main_window").map((c) => c.args);
+    await user.click(await screen.findByText("Add a personal access token for a"));
+    await user.click(screen.getByText("Personal access token for b was rejected"));
+    await user.click(screen.getByRole("button", { name: "Open Herald" }));
+    await waitFor(() => expect(navs()).toHaveLength(3));
+    expect(navs()).toEqual([
+      { nav: { section: "settings", connection: "a" } },
+      { nav: { section: "settings", connection: "b" } },
+      { nav: null },
+    ]);
+    unmount();
+
+    const calls2 = setup([], makeUi({ connections: [] }));
+    render(<Pane />);
+    await user.click(await screen.findByRole("button", { name: "Add connection" }));
+    await waitFor(() =>
+      expect(calls2).toContainEqual({
+        cmd: "open_main_window",
+        args: { nav: { section: "settings", wizard: true } },
+      }),
+    );
   });
 
   it("renders ADO-controlled titles as literal text", async () => {

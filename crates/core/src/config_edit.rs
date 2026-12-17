@@ -114,7 +114,7 @@ fn string_array(items: &[String]) -> Value {
     Value::Array(items.iter().map(|s| Value::from(s.as_str())).collect())
 }
 
-fn read_document(path: &Path) -> Result<String, Vec<ConfigError>> {
+pub(crate) fn read_document(path: &Path) -> Result<String, Vec<ConfigError>> {
     match std::fs::read_to_string(path) {
         Ok(text) => Ok(text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -124,11 +124,11 @@ fn read_document(path: &Path) -> Result<String, Vec<ConfigError>> {
     }
 }
 
-fn io_errors(path: &Path, e: &std::io::Error) -> Vec<ConfigError> {
+pub(crate) fn io_errors(path: &Path, e: &std::io::Error) -> Vec<ConfigError> {
     vec![ConfigError::new(path.display().to_string(), e.to_string())]
 }
 
-fn parse_document(path: &Path, text: &str) -> Result<DocumentMut, Vec<ConfigError>> {
+pub(crate) fn parse_document(path: &Path, text: &str) -> Result<DocumentMut, Vec<ConfigError>> {
     text.parse::<DocumentMut>()
         .map_err(|e| vec![ConfigError::new(path.display().to_string(), e.to_string())])
 }
@@ -247,7 +247,7 @@ fn carry_over_unknown_keys(
     }
 }
 
-fn doc_is_empty_text(doc: &DocumentMut) -> bool {
+pub(crate) fn doc_is_empty_text(doc: &DocumentMut) -> bool {
     doc.to_string().trim().is_empty()
 }
 
@@ -289,7 +289,7 @@ fn prepare_remove(
 
 /// The part of a removed entry's prefix up to its last blank line: a header or comments
 /// about other things. A block directly above the entry belongs to it and goes with it.
-fn unrelated_comments(prefix: Option<&str>) -> Option<String> {
+pub(crate) fn unrelated_comments(prefix: Option<&str>) -> Option<String> {
     let prefix = prefix?;
     let lines: Vec<&str> = prefix.split_inclusive('\n').collect();
     let last_blank = lines.iter().rposition(|l| l.trim().is_empty())?;
@@ -298,7 +298,7 @@ fn unrelated_comments(prefix: Option<&str>) -> Option<String> {
 }
 
 /// Puts `comments` before the first table that follows `position`, else at the end of the file.
-fn hand_over_comments(doc: &mut DocumentMut, position: Option<isize>, comments: &str) {
+pub(crate) fn hand_over_comments(doc: &mut DocumentMut, position: Option<isize>, comments: &str) {
     let next = position.and_then(|pos| {
         let mut best: Option<(isize, String, Option<usize>)> = None;
         for (key, item) in doc.iter() {
@@ -342,7 +342,7 @@ fn hand_over_comments(doc: &mut DocumentMut, position: Option<isize>, comments: 
     }
 }
 
-fn prepare(
+pub(crate) fn prepare(
     path: &Path,
     text: String,
     registry: &ProviderRegistry,

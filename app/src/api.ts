@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
 
 export type Level = "alert" | "pane" | "ignore";
 export type Severity = "critical" | "warn" | "success" | "info";
@@ -121,6 +122,7 @@ export interface Event {
   issue?: IssueRef | null;
   local?: LocalPaths | null;
   data?: unknown;
+  seq?: number | null;
 }
 
 export interface Identity {
@@ -211,6 +213,110 @@ export interface ConnectionDraft {
   settings: Record<string, string | string[]>;
 }
 
+export type MainSection = "events" | "hooks" | "settings";
+
+export interface MainNav {
+  section: MainSection;
+  connection?: string | null;
+  wizard?: boolean;
+}
+
+export interface FieldFilter {
+  path: string;
+  value: string;
+}
+
+export interface EventQuery {
+  connection?: string | null;
+  subjectKey?: string | null;
+  afterUtc?: string | null;
+  beforeUtc?: string | null;
+  types?: string[];
+  levels?: Level[];
+  text?: string | null;
+  fields?: FieldFilter[];
+  unviewedOnly?: boolean;
+}
+
+export interface SubjectGroup {
+  subjectKey: string;
+  count: number;
+  unviewed: number;
+  firstUtc: string;
+  lastUtc: string;
+  maxSeq: number;
+  latest: Event;
+}
+
+export interface ValueCount {
+  value: string;
+  count: number;
+}
+
+export interface RunSpec {
+  default?: string[] | null;
+  windows?: string[] | null;
+  macos?: string[] | null;
+  linux?: string[] | null;
+}
+
+export type MatchValue = string | string[];
+
+// Mirrors the TOML, so keys stay snake_case.
+export interface HookConfig {
+  name: string;
+  enabled: boolean;
+  on: string[];
+  action?: "open-url" | null;
+  run?: RunSpec | null;
+  match: Record<string, MatchValue>;
+  cwd?: string | null;
+  env: Record<string, string>;
+  catch_up: boolean;
+  respect_snooze: boolean;
+  include_test: boolean;
+  detached: boolean;
+  timeout_secs: number;
+  debounce_secs: number;
+}
+
+export interface HookRun {
+  hook: string;
+  eventId: string;
+  startedUtc: string;
+  finishedUtc: string | null;
+  exitCode: number | null;
+  error: string | null;
+  stderrTail: string | null;
+}
+
+export interface HookRunRecord extends HookRun {
+  id: number;
+}
+
+export interface HookRunQuery {
+  hook?: string | null;
+  eventId?: string | null;
+  beforeId?: number | null;
+  limit?: number;
+}
+
+export interface HookExplain {
+  hook: string;
+  enabled: boolean;
+  matched: boolean;
+  reason: string | null;
+  argv: string[] | null;
+  openUrl: string | null;
+  error: string | null;
+}
+
+export interface HookMatchPreview {
+  matches: Event[];
+  scanned: number;
+  truncated: boolean;
+}
+
 export class ApiError extends Error {
   constructor(message: string) {
     super(message);
@@ -247,6 +353,7 @@ export const clearSecret = (connectionId: string) =>
 export const testConnection = (connectionId: string) =>
   call<Identity>("test_connection", { connectionId });
 export const listProviders = () => call<ProviderDescriptor[]>("list_providers");
+export const listEventTypes = () => call<string[]>("list_event_types");
 export const getConnectionDraft = (id: string) =>
   call<ConnectionDraft>("get_connection_draft", { id });
 export const testDraftConnection = (
@@ -280,6 +387,49 @@ export const toastResize = (heightLogical: number) =>
   call<void>("toast_resize", { heightLogical });
 export const hidePane = () => call<void>("hide_pane");
 
+export const openMainWindow = (nav?: MainNav | null) =>
+  call<void>("open_main_window", { nav: nav ?? null });
+export const querySubjects = (
+  query: EventQuery,
+  offset: number,
+  limit: number,
+) => call<SubjectGroup[]>("query_subjects", { query, offset, limit });
+/** Position in query_events order (newest occurred first, seq breaks ties). */
+export interface EventCursor {
+  occurredUtc: string;
+  seq: number;
+}
+export const queryEvents = (
+  query: EventQuery,
+  before: EventCursor | null,
+  limit: number,
+) => call<Event[]>("query_events", { query, before, limit });
+export const distinctValues = (
+  connection: string | null,
+  path: string,
+  limit: number,
+) => call<ValueCount[]>("distinct_values", { connection, path, limit });
+export const getEvent = (id: string) => call<Event | null>("get_event", { id });
+
+export const listHooks = () => call<HookConfig[]>("list_hooks");
+export const getHookToml = (name: string) =>
+  call<string>("get_hook_toml", { name });
+export const saveHook = (hook: HookConfig, originalName: string | null) =>
+  call<void>("save_hook", { hook, originalName });
+export const saveHookToml = (text: string, originalName: string | null) =>
+  call<void>("save_hook_toml", { text, originalName });
+export const removeHook = (name: string) => call<void>("remove_hook", { name });
+export const setHookEnabled = (name: string, enabled: boolean) =>
+  call<void>("set_hook_enabled", { name, enabled });
+export const listHookRuns = (query: HookRunQuery) =>
+  call<HookRunRecord[]>("list_hook_runs", { query });
+export const explainHooks = (eventId: string) =>
+  call<HookExplain[]>("explain_hooks", { eventId });
+export const previewRunNow = (name: string, eventId: string) =>
+  call<HookExplain>("preview_run_now", { name, eventId });
+export const runHookNow = (name: string, eventId: string) =>
+  call<HookRun>("run_hook_now", { name, eventId });
+
 export interface UpdateState {
   version: string | null;
   installing: boolean;
@@ -295,6 +445,8 @@ export const EVENT_UNVIEWED_CHANGED = "herald://unviewed-changed";
 export const EVENT_UI_STATE = "herald://ui-state";
 export const EVENT_UPDATE_STATE = "herald://update-state";
 export const EVENT_TOASTS = "herald://toasts";
+export const EVENT_EVENTS_APPENDED = "herald://events-appended";
+export const EVENT_MAIN_NAVIGATE = "herald://main-navigate";
 
 export const onUnviewedChanged = (
   cb: (n: number) => void,
@@ -310,3 +462,23 @@ export const onToasts = (
   cb: (cards: ToastCard[]) => void,
 ): Promise<UnlistenFn> =>
   listen<ToastCard[]>(EVENT_TOASTS, (e) => cb(e.payload));
+export const onEventsAppended = (
+  cb: (latestSeq: number) => void,
+): Promise<UnlistenFn> =>
+  listen<number>(EVENT_EVENTS_APPENDED, (e) => cb(e.payload));
+export const onMainNavigate = (
+  cb: (nav: MainNav) => void,
+): Promise<UnlistenFn> =>
+  listen<MainNav>(EVENT_MAIN_NAVIGATE, (e) => cb(e.payload));
+export const listHookLastRuns = () =>
+  call<HookRunRecord[]>("list_hook_last_runs");
+export const previewHookMatches = (
+  hook: HookConfig,
+  sinceHours: number,
+  limit: number,
+) => call<HookMatchPreview>("preview_hook_matches", { hook, sinceHours, limit });
+export const lastHookMatch = (name: string, sinceHours: number) =>
+  call<Event | null>("last_hook_match", { name, sinceHours });
+export const openConfigFile = () => call<void>("open_config_file");
+export const pickDirectory = async (start?: string): Promise<string | null> =>
+  open({ directory: true, multiple: false, defaultPath: start || undefined });

@@ -7,7 +7,7 @@ Desktop watcher (Tauri 2 + React) and CLI that polls a provider (Azure DevOps fi
 - `crates/provider-ado` (`herald-provider-ado`): Azure DevOps provider; depends on core.
 - `crates/provider-sentry` (`herald-provider-sentry`): Sentry provider; depends on core.
 - `crates/cli` (`herald-cli`, bin `herald`): depends on core + provider-ado + provider-sentry.
-- `app/` (Vite + React + TS, npm); `app/src-tauri` (`herald-app`, lib `herald_app_lib`): tray, toast and pane windows, alerts, sound; depends on core + provider-ado + provider-sentry.
+- `app/` (Vite + React + TS, npm; `app/src/main-window/` is the main window UI: events, hooks, settings with connections; also RunNowConfirm, HookEditor); `app/src-tauri` (`herald-app`, lib `herald_app_lib`): tray, toast, pane and main windows, alerts, sound; depends on core + provider-ado + provider-sentry.
 - Registry is built only in app and CLI: `ProviderRegistry::new(vec![Arc::new(herald_provider_ado::AdoProviderFactory), Arc::new(herald_provider_sentry::SentryProviderFactory)])`.
 
 ## Rules
@@ -18,6 +18,7 @@ Desktop watcher (Tauri 2 + React) and CLI that polls a provider (Azure DevOps fi
 - OS-specific code behind `#[cfg]` with fallbacks.
 - Tests: unit, wiremock, JSON fixtures; engine tests via FakeProvider. Tests never touch the real home/runtime dirs or set env vars.
 - TS: strict, ESLint clean, function components, no `any`, Vitest.
+- Main window UI: follow `docs/ui-style.md`.
 - Comments: terse, non-obvious only, no change history, no em dashes.
 - Stream access checks: token, loopback peer, reject any `Origin`.
 - Provider access is GET only.

@@ -15,15 +15,17 @@ pub const PINNED_KEY: &str = "pinned";
 pub const MUTED_KEY: &str = "muted";
 pub const SNOOZE_KEY: &str = "snoozed_until_utc";
 pub const PANE_SIZE_KEY: &str = "pane_size";
+pub const MAIN_WINDOW_GEOMETRY_KEY: &str = "main_window_geometry";
 
 pub const UPDATE_ALERTED_KEY: &str = "update_alerted_on";
 pub const LAST_VERSION_KEY: &str = "last_seen_version";
 
-const KEYS: [&str; 6] = [
+const KEYS: [&str; 7] = [
     PINNED_KEY,
     MUTED_KEY,
     SNOOZE_KEY,
     PANE_SIZE_KEY,
+    MAIN_WINDOW_GEOMETRY_KEY,
     UPDATE_ALERTED_KEY,
     LAST_VERSION_KEY,
 ];

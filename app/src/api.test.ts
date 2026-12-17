@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
 import * as api from "./api";
 
 interface Call {
@@ -29,6 +30,37 @@ describe("command wrappers", () => {
       () => api.activateRecord("a"),
       "activate_record",
       { id: "a" },
+    ],
+    [
+      "queryEvents",
+      () => api.queryEvents({}, { occurredUtc: "2026-12-01T10:00:00Z", seq: 5 }, 50),
+      "query_events",
+      { query: {}, before: { occurredUtc: "2026-12-01T10:00:00Z", seq: 5 }, limit: 50 },
+    ],
+    [
+      "listHookLastRuns",
+      () => api.listHookLastRuns(),
+      "list_hook_last_runs",
+      undefined,
+    ],
+    [
+      "previewHookMatches",
+      () => api.previewHookMatches({ name: "h" } as api.HookConfig, 24, 20),
+      "preview_hook_matches",
+      { hook: { name: "h" }, sinceHours: 24, limit: 20 },
+    ],
+    [
+      "lastHookMatch",
+      () => api.lastHookMatch("h", 168),
+      "last_hook_match",
+      { name: "h", sinceHours: 168 },
+    ],
+    ["openConfigFile", () => api.openConfigFile(), "open_config_file", undefined],
+    [
+      "pickDirectory",
+      () => api.pickDirectory("C:/x"),
+      "plugin:dialog|open",
+      { options: { directory: true, multiple: false, defaultPath: "C:/x" } },
     ],
     ["getUiState", () => api.getUiState(), "get_ui_state", undefined],
     ["setPinned", () => api.setPinned(true), "set_pinned", { pinned: true }],
@@ -70,6 +102,7 @@ describe("command wrappers", () => {
       { heightLogical: 80 },
     ],
     ["hidePane", () => api.hidePane(), "hide_pane", undefined],
+    ["listEventTypes", () => api.listEventTypes(), "list_event_types", undefined],
   ])("%s invokes the right command and args", async (_n, run, cmd, args) => {
     const calls = record();
     await run();
@@ -90,5 +123,21 @@ describe("command wrappers", () => {
     const err = await api.hidePane().catch((e: unknown) => e);
     expect(err).toBeInstanceOf(api.ApiError);
     expect((err as api.ApiError).message).toBe("boom");
+  });
+});
+
+describe("listeners", () => {
+  it("onEventsAppended and onMainNavigate pass the payload through", async () => {
+    mockIPC(() => null, { shouldMockEvents: true });
+    const seqs: number[] = [];
+    const navs: api.MainNav[] = [];
+    const un1 = await api.onEventsAppended((n) => seqs.push(n));
+    const un2 = await api.onMainNavigate((n) => navs.push(n));
+    await emit(api.EVENT_EVENTS_APPENDED, 42);
+    await emit(api.EVENT_MAIN_NAVIGATE, { section: "hooks" });
+    expect(seqs).toEqual([42]);
+    expect(navs).toEqual([{ section: "hooks" }]);
+    un1();
+    un2();
   });
 });

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-distinct-values"
+description = "Enables the distinct_values command without any pre-configured scope."
+commands.allow = ["distinct_values"]
+
+[[permission]]
+identifier = "deny-distinct-values"
+description = "Denies the distinct_values command without any pre-configured scope."
+commands.deny = ["distinct_values"]

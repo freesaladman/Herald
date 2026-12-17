@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-hook-toml"
+description = "Enables the save_hook_toml command without any pre-configured scope."
+commands.allow = ["save_hook_toml"]
+
+[[permission]]
+identifier = "deny-save-hook-toml"
+description = "Denies the save_hook_toml command without any pre-configured scope."
+commands.deny = ["save_hook_toml"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-hook-toml"
+description = "Enables the get_hook_toml command without any pre-configured scope."
+commands.allow = ["get_hook_toml"]
+
+[[permission]]
+identifier = "deny-get-hook-toml"
+description = "Denies the get_hook_toml command without any pre-configured scope."
+commands.deny = ["get_hook_toml"]

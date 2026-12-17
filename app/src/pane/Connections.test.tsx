@@ -157,3 +157,44 @@ describe("Connections", () => {
     });
   });
 });
+
+describe("Connections initialEditId", () => {
+  it("opens that connection's edit view on mount", async () => {
+    mockIPC(() => null);
+    render(
+      <Connections
+        connections={[conn()]}
+        secretsNative
+        initialEditId="conn-a"
+      />,
+    );
+    expect(await screen.findByLabelText("Back to connections")).toBeTruthy();
+    expect(screen.queryByLabelText("Add connection")).toBeNull();
+  });
+
+  it("shows the provider name, id, count heading and an accessible auth state", async () => {
+    setup(
+      (cmd) =>
+        cmd === "list_providers"
+          ? [{ kind: "ado", displayName: "Azure DevOps" }]
+          : null,
+      conn({ authState: "ok" }),
+    );
+    expect(await screen.findByText("Azure DevOps · conn-a")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Auth state: ok" })).toBeTruthy();
+    expect(screen.getByTestId("auth-state-conn-a").textContent).toBe("ok");
+    expect(
+      screen.getByRole("heading", { name: /connections\s*\[1\]/ }),
+    ).toBeTruthy();
+  });
+
+  it("offers replace token only for secret auth", () => {
+    setup(() => null, conn({ authState: "ok" }));
+    expect(screen.getByRole("button", { name: /^Replace / }).textContent).toBe(
+      "replace token",
+    );
+    cleanup();
+    setup(() => null, conn({ authMethod: "azcli", authState: "ok" }));
+    expect(screen.queryByRole("button", { name: /^Replace / })).toBeNull();
+  });
+});

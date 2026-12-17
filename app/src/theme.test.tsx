@@ -87,13 +87,13 @@ describe("ThemeSetting", () => {
   it("lists the three options and saves the pick", async () => {
     mockSystem(true);
     render(<ThemeSetting />);
-    const group = screen.getByRole("group", { name: "Theme" });
+    const group = screen.getByRole("radiogroup", { name: "Theme" });
     const pressed = () =>
       within(group)
-        .getAllByRole("button", { pressed: true })
+        .getAllByRole("radio", { checked: true })
         .map((b) => b.textContent);
     expect(pressed()).toEqual(["system"]);
-    await userEvent.click(within(group).getByRole("button", { name: "light" }));
+    await userEvent.click(within(group).getByRole("radio", { name: "light" }));
     expect(pressed()).toEqual(["light"]);
     expect(localStorage.getItem(THEME_KEY)).toBe("light");
     expect(root()).toBe("light");

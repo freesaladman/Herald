@@ -151,7 +151,7 @@ fn provider_message_for(e: &ProviderError, auth_method: Option<&str>) -> String 
     }
 }
 
-fn engine(handle: &EngineHandle) -> Result<Arc<Engine>, String> {
+pub(crate) fn engine(handle: &EngineHandle) -> Result<Arc<Engine>, String> {
     handle.get().ok_or_else(|| STARTING.to_string())
 }
 
@@ -454,7 +454,7 @@ pub async fn test_connection(
     .map_err(|e| provider_message_for(&e, auth_method.as_deref()))
 }
 
-fn format_config_errors(errors: &[ConfigError]) -> String {
+pub(crate) fn format_config_errors(errors: &[ConfigError]) -> String {
     errors
         .iter()
         .map(|e| format!("{}: {}", e.path, e.message))
@@ -599,13 +599,31 @@ fn remove_connection_with(
     })
 }
 
-fn config_path(engine: &Engine) -> PathBuf {
+pub(crate) fn config_path(engine: &Engine) -> PathBuf {
     engine.paths().home.join(CONFIG_FILE)
 }
 
 #[tauri::command]
 pub fn list_providers() -> Vec<ProviderDescriptor> {
     build_registry().descriptors()
+}
+
+/// Sorted, deduplicated event types: core's own plus every provider source's.
+fn all_event_types(registry: &ProviderRegistry) -> Vec<String> {
+    let mut types: Vec<String> = event_types::CORE.iter().map(|t| t.to_string()).collect();
+    for factory in registry.all() {
+        for source in factory.sources() {
+            types.extend(source.event_types.iter().map(|t| t.to_string()));
+        }
+    }
+    types.sort();
+    types.dedup();
+    types
+}
+
+#[tauri::command]
+pub fn list_event_types() -> Vec<String> {
+    all_event_types(&build_registry())
 }
 
 #[tauri::command]
@@ -739,6 +757,17 @@ pub fn hide_pane(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_event_types_is_sorted_unique_and_includes_core_and_providers() {
+        let types = all_event_types(&build_registry());
+        let mut expected = types.clone();
+        expected.sort();
+        expected.dedup();
+        assert_eq!(types, expected);
+        assert!(types.iter().any(|t| t == event_types::TIMER_FIRED));
+        assert!(types.iter().any(|t| t == event_types::PR_CREATED));
+    }
     use chrono::TimeZone;
     use herald_core::event::{ConnectionRef, IssueRef, LocalPaths, PrRef, PrRole, RepoRef, RunRef};
     use herald_core::secrets::MemorySecretStore;

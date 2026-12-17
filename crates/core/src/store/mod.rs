@@ -2,10 +2,10 @@
 
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
-use crate::event::Event;
+use crate::event::{Event, Level};
 
 #[cfg(any(test, feature = "testing"))]
 pub mod conformance;
@@ -29,6 +29,8 @@ pub enum StoreError {
         "this database predates event sequence numbers; open the Herald app once to upgrade it"
     )]
     NeedsUpgrade,
+    #[error("invalid query: {0}")]
+    InvalidQuery(String),
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
@@ -39,7 +41,8 @@ pub struct Watermark {
     pub last_success_utc: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HookRun {
     pub hook: String,
     pub event_id: String,
@@ -48,6 +51,93 @@ pub struct HookRun {
     pub exit_code: Option<i32>,
     pub error: Option<String>,
     pub stderr_tail: Option<String>,
+}
+
+/// A stored hook run, as read back by `Store::hook_runs`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HookRunRecord {
+    pub id: i64,
+    pub hook: String,
+    pub event_id: String,
+    pub started_utc: DateTime<Utc>,
+    pub finished_utc: Option<DateTime<Utc>>,
+    pub exit_code: Option<i32>,
+    pub error: Option<String>,
+    pub stderr_tail: Option<String>,
+}
+
+/// Filter for `Store::hook_runs`. Empty fields match everything.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HookRunQuery {
+    pub hook: Option<String>,
+    pub event_id: Option<String>,
+    /// Only runs with `id < before_id`.
+    pub before_id: Option<i64>,
+    pub limit: u32,
+}
+
+/// Filter for `Store::query_subjects`, `query_events`. Empty or None fields match everything.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EventQuery {
+    /// Exact connection id.
+    pub connection: Option<String>,
+    /// Exact subject key.
+    pub subject_key: Option<String>,
+    /// `occurred_utc >= after_utc`.
+    pub after_utc: Option<DateTime<Utc>>,
+    /// `occurred_utc < before_utc`.
+    pub before_utc: Option<DateTime<Utc>>,
+    /// Event types, OR-ed. `*` is the only wildcard (any run of characters).
+    pub types: Vec<String>,
+    /// OR-ed.
+    pub levels: Vec<Level>,
+    /// Case-insensitive substring over title, subtitle, actor display name and subject key.
+    pub text: Option<String>,
+    /// AND-ed.
+    pub fields: Vec<FieldFilter>,
+    pub unviewed_only: bool,
+}
+
+/// Position in `query_events` order: events strictly older than this (or equal time, lower seq).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventCursor {
+    pub occurred_utc: DateTime<Utc>,
+    pub seq: u64,
+}
+
+/// Dotted camelCase path into the event JSON (`repo.name`, `actor.displayName`); matches by
+/// case-insensitive equality of the value as text.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldFilter {
+    pub path: String,
+    pub value: String,
+}
+
+/// Matching events of one subject.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubjectGroup {
+    pub subject_key: String,
+    pub count: u32,
+    pub unviewed: u32,
+    pub first_utc: DateTime<Utc>,
+    pub last_utc: DateTime<Utc>,
+    /// Highest seq among the group's matching events (the UI uses it to detect new events).
+    pub max_seq: u64,
+    /// The matching event with the newest `occurred_utc` (highest seq on a tie).
+    pub latest: Event,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ValueCount {
+    pub value: String,
+    pub count: u32,
 }
 
 /// Backend-neutral store. Implementations must pass `conformance::run`.
@@ -103,6 +193,37 @@ pub trait Store: Send + Sync + 'static {
     fn latest_seq<'a>(&'a self) -> BoxFuture<'a, Result<u64>>;
     /// The lowest seq still stored, None when there are no events.
     fn oldest_seq<'a>(&'a self) -> BoxFuture<'a, Result<Option<u64>>>;
+    /// Subjects with matching events, by last matching event time desc then subject key.
+    /// Needs seq: `NeedsUpgrade` on an old database. Limit is clamped to 1..=500.
+    fn query_subjects<'a>(
+        &'a self,
+        query: &'a EventQuery,
+        offset: u32,
+        limit: u32,
+    ) -> BoxFuture<'a, Result<Vec<SubjectGroup>>>;
+    /// Matching events, newest `occurred_utc` first (seq desc on a tie), strictly after `before` in
+    /// that order. Needs seq. Limit is clamped to 1..=500.
+    fn query_events<'a>(
+        &'a self,
+        query: &'a EventQuery,
+        before: Option<&'a EventCursor>,
+        limit: u32,
+    ) -> BoxFuture<'a, Result<Vec<Event>>>;
+    /// Non-null values at a dotted camelCase event JSON path with their counts, by count desc then
+    /// value. Limit is clamped to 1..=500; a malformed path is `InvalidQuery`.
+    fn distinct_values<'a>(
+        &'a self,
+        connection: Option<&'a str>,
+        path: &'a str,
+        limit: u32,
+    ) -> BoxFuture<'a, Result<Vec<ValueCount>>>;
+    /// Hook runs, newest id first, with `id < before_id`. Limit is clamped to 1..=500.
+    fn hook_runs<'a>(
+        &'a self,
+        query: &'a HookRunQuery,
+    ) -> BoxFuture<'a, Result<Vec<HookRunRecord>>>;
+    /// The newest run (highest id) of each hook, ordered by hook name.
+    fn hook_last_runs<'a>(&'a self) -> BoxFuture<'a, Result<Vec<HookRunRecord>>>;
     /// Identifies this store instance; stable across opens, so a client can detect a replaced store.
     fn store_id<'a>(&'a self) -> BoxFuture<'a, Result<String>>;
 }

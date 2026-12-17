@@ -12,7 +12,7 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{Semaphore, broadcast, oneshot, watch};
+use tokio::sync::{Semaphore, broadcast, mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
 
@@ -21,7 +21,7 @@ use crate::config::{Config, HookAction, HookConfig, Paths};
 use crate::event::Event;
 use crate::hooks::{CompiledHookFilter, expand, lookup};
 use crate::process::ProcessTree;
-use crate::store::{HookRun, Store};
+use crate::store::{HookRun, Store, StoreError};
 
 const MAX_CONCURRENT: usize = 4;
 const STDERR_TAIL_BYTES: usize = 4096;
@@ -36,10 +36,34 @@ type Recorder = Arc<dyn Fn(HookRun) -> BoxFuture<'static, ()> + Send + Sync>;
 type RunKey = (String, String);
 type CompiledHooks = Vec<(HookConfig, CompiledHookFilter)>;
 
+/// Why a forced run did not happen.
+#[derive(Debug, thiserror::Error)]
+pub enum RunNowError {
+    #[error("unknown hook")]
+    UnknownHook,
+    #[error("unknown event")]
+    UnknownEvent,
+    #[error("hook is already running for this subject")]
+    AlreadyRunning,
+    #[error("hook runner stopped")]
+    Stopped,
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+type RunNowReply = oneshot::Sender<Result<HookRun, RunNowError>>;
+
+struct RunNow {
+    hook: HookConfig,
+    event: Event,
+    reply: RunNowReply,
+}
+
 /// Owns the task that runs hooks; `shutdown` stops it and every run in flight.
 pub struct HookRunner {
     task: JoinHandle<()>,
     stop: oneshot::Sender<()>,
+    run_now: mpsc::UnboundedSender<RunNow>,
 }
 
 impl HookRunner {
@@ -65,13 +89,34 @@ impl HookRunner {
         };
         let shared = Arc::new(Shared::new(store, paths, recorder));
         let (stop, stop_rx) = oneshot::channel();
-        let task = tokio::spawn(run_loop(shared, rx, config, stop_rx));
-        Self { task, stop }
+        let (run_now, commands) = mpsc::unbounded_channel();
+        let task = tokio::spawn(run_loop(shared, rx, config, stop_rx, commands));
+        Self {
+            task,
+            stop,
+            run_now,
+        }
+    }
+
+    /// Runs `hook` on a `test = true` copy of `event`, ignoring its filters, snooze, debounce
+    /// and enabled flag. The run lives in the loop, so `shutdown` ends it. The reply is the
+    /// recorded run (for a detached hook, its start record); a dropped sender means the runner
+    /// stopped.
+    pub fn run_now(
+        &self,
+        hook: HookConfig,
+        event: Event,
+    ) -> oneshot::Receiver<Result<HookRun, RunNowError>> {
+        let (reply, rx) = oneshot::channel();
+        if let Err(e) = self.run_now.send(RunNow { hook, event, reply }) {
+            let _ = e.0.reply.send(Err(RunNowError::Stopped));
+        }
+        rx
     }
 
     /// Lets the loop end its runs (their guards kill the child trees); aborts if that stalls.
     pub async fn shutdown(self) {
-        let Self { mut task, stop } = self;
+        let Self { mut task, stop, .. } = self;
         let _ = stop.send(());
         if tokio::time::timeout(SHUTDOWN_GRACE, &mut task)
             .await
@@ -97,6 +142,7 @@ async fn run_loop(
     mut rx: broadcast::Receiver<Arc<Event>>,
     mut config: watch::Receiver<Arc<Config>>,
     mut stop: oneshot::Receiver<()>,
+    mut commands: mpsc::UnboundedReceiver<RunNow>,
 ) {
     let mut hooks = compile_hooks(&config.borrow_and_update());
     let mut runs: JoinSet<()> = JoinSet::new();
@@ -119,13 +165,7 @@ async fn run_loop(
                         continue;
                     };
                     for job in jobs {
-                        let shared = shared.clone();
-                        let name = job.hook.name.clone();
-                        runs.spawn(async move {
-                            if AssertUnwindSafe(shared.execute(job)).catch_unwind().await.is_err() {
-                                tracing::error!(hook = %name, "hook run panicked");
-                            }
-                        });
+                        spawn_job(&mut runs, &shared, job);
                     }
                 }
                 Err(broadcast::error::RecvError::Lagged(skipped)) => {
@@ -133,6 +173,15 @@ async fn run_loop(
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
             },
+            Some(cmd) = commands.recv() => {
+                let RunNow { hook, event, reply } = cmd;
+                match shared.force(hook, event, reply) {
+                    Ok(job) => spawn_job(&mut runs, &shared, job),
+                    Err((reply, e)) => {
+                        let _ = reply.send(Err(e));
+                    }
+                }
+            }
             changed = config.changed() => {
                 if changed.is_err() {
                     break;
@@ -144,6 +193,20 @@ async fn run_loop(
     }
     // Aborting and awaiting the runs drops their kill guards, which end the child trees.
     runs.shutdown().await;
+}
+
+fn spawn_job(runs: &mut JoinSet<()>, shared: &Arc<Shared>, job: Job) {
+    let shared = shared.clone();
+    let name = job.hook.name.clone();
+    runs.spawn(async move {
+        if AssertUnwindSafe(shared.execute(job))
+            .catch_unwind()
+            .await
+            .is_err()
+        {
+            tracing::error!(hook = %name, "hook run panicked");
+        }
+    });
 }
 
 fn clean_old_event_files(dir: &Path) {
@@ -216,7 +279,22 @@ struct Job {
     hook: HookConfig,
     event: Arc<Event>,
     json: Value,
+    reply: Mutex<Option<RunNowReply>>,
     _guard: Option<RunGuard>,
+}
+
+impl Job {
+    /// Answers a forced run once; later calls do nothing.
+    fn answer(&self, run: &HookRun) {
+        let reply = self
+            .reply
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(reply) = reply {
+            let _ = reply.send(Ok(run.clone()));
+        }
+    }
 }
 
 impl Shared {
@@ -273,6 +351,10 @@ impl Shared {
             let skip = |reason: &str| {
                 tracing::debug!(hook = name, event = %event.id, reason, "hook skipped");
             };
+            if !hook.enabled {
+                skip("disabled");
+                continue;
+            }
             if !filter.matches(&event.event_type, &json) {
                 continue;
             }
@@ -330,21 +412,61 @@ impl Shared {
                 hook: hook.clone(),
                 event: event.clone(),
                 json: json.clone(),
+                reply: Mutex::new(None),
                 _guard: guard,
             });
         }
         jobs
     }
 
-    async fn execute(&self, job: Job) {
-        match job.hook.action {
-            Some(HookAction::OpenUrl) => self.open_url(&job).await,
-            None => self.run_command(&job).await,
-        }
+    /// Builds the job for a forced run on a test copy of the event. Hands `reply` back with
+    /// the error if the hook already runs for this subject.
+    fn force(
+        self: &Arc<Self>,
+        hook: HookConfig,
+        mut event: Event,
+        reply: RunNowReply,
+    ) -> Result<Job, (RunNowReply, RunNowError)> {
+        event.test = true;
+        let json = match serde_json::to_value(&event) {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::error!(error = %e, event = %event.id, "could not serialise event");
+                return Err((reply, RunNowError::UnknownEvent));
+            }
+        };
+        let guard = if hook.detached {
+            None
+        } else {
+            let key = (hook.name.clone(), event.subject_key.clone());
+            let mut state = self.state();
+            if !state.running.insert(key.clone()) {
+                return Err((reply, RunNowError::AlreadyRunning));
+            }
+            Some(RunGuard {
+                shared: self.clone(),
+                key,
+            })
+        };
+        Ok(Job {
+            hook,
+            event: Arc::new(event),
+            json,
+            reply: Mutex::new(Some(reply)),
+            _guard: guard,
+        })
     }
 
-    async fn finish(&self, job: &Job, started: DateTime<Utc>, outcome: Outcome) {
-        (self.record)(HookRun {
+    async fn execute(&self, job: Job) {
+        let run = match job.hook.action {
+            Some(HookAction::OpenUrl) => self.open_url(&job).await,
+            None => self.run_command(&job).await,
+        };
+        job.answer(&run);
+    }
+
+    async fn finish(&self, job: &Job, started: DateTime<Utc>, outcome: Outcome) -> HookRun {
+        let run = HookRun {
             hook: job.hook.name.clone(),
             event_id: job.event.id.clone(),
             started_utc: started,
@@ -352,14 +474,17 @@ impl Shared {
             exit_code: outcome.exit_code,
             error: outcome.error,
             stderr_tail: outcome.stderr_tail,
-        })
-        .await;
+        };
+        (self.record)(run.clone()).await;
+        run
     }
 
-    async fn open_url(&self, job: &Job) {
+    async fn open_url(&self, job: &Job) -> HookRun {
         let started = Utc::now();
         let Some(raw) = job.event.url.as_deref() else {
-            return;
+            return self
+                .fail(job, started, "event has no url".to_string())
+                .await;
         };
         let error = match check_open_url(raw) {
             Ok(url) => {
@@ -374,16 +499,16 @@ impl Shared {
             Err(e) => Some(e),
         };
         self.finish(job, started, Outcome::done(None, error, None))
-            .await;
+            .await
     }
 
-    async fn fail(&self, job: &Job, started: DateTime<Utc>, error: String) {
+    async fn fail(&self, job: &Job, started: DateTime<Utc>, error: String) -> HookRun {
         tracing::warn!(hook = %job.hook.name, event = %job.event.id, %error, "hook not run");
         self.finish(job, started, Outcome::done(None, Some(error), None))
-            .await;
+            .await
     }
 
-    async fn run_command(&self, job: &Job) {
+    async fn run_command(&self, job: &Job) -> HookRun {
         let started = Utc::now();
         let spec = match build_spec(&job.hook, &job.json, &job.event) {
             Ok(s) => s,
@@ -448,10 +573,11 @@ impl Shared {
         let tree = (!detached).then(|| ProcessTree::attach(&child));
         if detached {
             tracing::info!(hook = %job.hook.name, pid = ?child.id(), "detached hook started");
-            self.finish(job, started, Outcome::started()).await;
+            let run = self.finish(job, started, Outcome::started()).await;
+            job.answer(&run);
             // The handle is dropped without killing; the child outlives this task.
             write_stdin(stdin, &body).await;
-            return;
+            return run;
         }
         let mut guard = KillGuard { tree, event_file };
         let timeout = Duration::from_secs(match job.hook.timeout_secs {
@@ -484,7 +610,7 @@ impl Shared {
         drop(guard);
         tracing::debug!(hook = %job.hook.name, ?exit_code, "hook finished");
         self.finish(job, started, Outcome::done(exit_code, error, tail))
-            .await;
+            .await
     }
 
     /// Named per hook as well as per event so two hooks on one event do not delete each
@@ -565,10 +691,10 @@ impl Outcome {
     }
 }
 
-struct CommandSpec {
-    argv: Vec<String>,
-    cwd: Option<String>,
-    env: Vec<(String, String)>,
+pub(crate) struct CommandSpec {
+    pub(crate) argv: Vec<String>,
+    pub(crate) cwd: Option<String>,
+    pub(crate) env: Vec<(String, String)>,
 }
 
 /// Hooks run in `HERALD_HOME` unless `cwd` says otherwise; a relative `cwd` is under it.
@@ -588,7 +714,11 @@ fn hook_program(program: &str, cwd: &Path) -> PathBuf {
     }
 }
 
-fn build_spec(hook: &HookConfig, json: &Value, event: &Event) -> Result<CommandSpec, String> {
+pub(crate) fn build_spec(
+    hook: &HookConfig,
+    json: &Value,
+    event: &Event,
+) -> Result<CommandSpec, String> {
     let template = hook
         .run
         .as_ref()
@@ -858,7 +988,7 @@ fn sanitise(s: &str, max: usize) -> String {
 }
 
 /// Only http and https are opened; anything else (file, UNC, javascript, custom schemes) is refused.
-fn check_open_url(raw: &str) -> Result<url::Url, String> {
+pub(crate) fn check_open_url(raw: &str) -> Result<url::Url, String> {
     let url =
         url::Url::parse(raw).map_err(|_| "event url is not a valid absolute url".to_string())?;
     match url.scheme() {
@@ -1050,6 +1180,18 @@ mod tests {
             .shared
             .dispatch(&hooks, &Arc::new(event("pr.created")), false);
         assert_eq!(names(&jobs), ["author"]);
+    }
+
+    #[test]
+    fn disabled_hooks_are_never_dispatched() {
+        let fx = fixture();
+        let mut off = hook("off", "pr.*");
+        off.enabled = false;
+        let hooks = compiled(vec![off, hook("on", "pr.*")]);
+        let jobs = fx
+            .shared
+            .dispatch(&hooks, &Arc::new(event("pr.created")), false);
+        assert_eq!(names(&jobs), ["on"]);
     }
 
     #[test]
@@ -1337,6 +1479,62 @@ mod tests {
         }
         runner.shutdown().await;
         assert!(seen, "hook never ran");
+    }
+
+    #[tokio::test]
+    async fn run_now_forces_a_disabled_hook_on_a_test_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("marker.json");
+        let marker_arg = marker.display().to_string();
+        let mut h = shell_hook(
+            "copy",
+            &["copy", "%HERALD_EVENT_FILE%", &marker_arg],
+            &format!("cp \"$HERALD_EVENT_FILE\" '{marker_arg}'"),
+        );
+        h.enabled = false;
+        h.on = vec!["issue.*".into()];
+        let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let bus = Bus::new(
+            store.clone(),
+            Classifier::new(&Config::default(), &Default::default()),
+            LocalIndex::empty(),
+        );
+        let (_tx, rx) = watch::channel(Arc::new(Config::default()));
+        let runner = HookRunner::start(&bus, store, paths_in(dir.path()), rx);
+
+        let run = runner.run_now(h, event("pr.created")).await;
+        runner.shutdown().await;
+        let run = run.unwrap().unwrap();
+        assert_eq!(run.hook, "copy");
+        assert_eq!(run.error, None);
+        assert!(run.finished_utc.is_some());
+        let copy: Value = serde_json::from_str(&std::fs::read_to_string(&marker).unwrap()).unwrap();
+        assert_eq!(copy["test"], true);
+    }
+
+    #[tokio::test]
+    async fn forced_run_refuses_a_second_run_for_the_same_event() {
+        let fx = fixture();
+        let h = hook("busy", "pr.*");
+        let (first_tx, _first_rx) = oneshot::channel();
+        let first = fx.shared.force(h.clone(), event("pr.created"), first_tx);
+        let _held = first.ok().unwrap();
+        let (tx, _rx) = oneshot::channel();
+        let second = fx.shared.force(h, event("pr.created"), tx);
+        assert!(matches!(second, Err((_, RunNowError::AlreadyRunning))));
+    }
+
+    #[tokio::test]
+    async fn forced_open_url_without_a_url_records_an_error_run() {
+        let fx = fixture();
+        let mut h = hook("open", "pr.*");
+        h.action = Some(HookAction::OpenUrl);
+        let (tx, rx) = oneshot::channel();
+        let job = fx.shared.force(h, event("pr.created"), tx).ok().unwrap();
+        fx.shared.execute(job).await;
+        let run = rx.await.unwrap().unwrap();
+        assert_eq!(run.error.as_deref(), Some("event has no url"));
+        assert_eq!(fx.runs().len(), 1);
     }
 
     fn full_event() -> Event {

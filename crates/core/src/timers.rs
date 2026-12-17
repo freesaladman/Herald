@@ -230,7 +230,10 @@ mod tests {
     use crate::event::ActorKind;
     use crate::local_repos::LocalIndex;
     use crate::store::SqliteStore;
-    use crate::store::{HookRun, Watermark};
+    use crate::store::{
+        EventCursor, EventQuery, HookRun, HookRunQuery, HookRunRecord, SubjectGroup, ValueCount,
+        Watermark,
+    };
     use futures_util::future::BoxFuture;
     use std::collections::BTreeMap;
     use std::sync::Mutex;
@@ -381,6 +384,39 @@ mod tests {
         }
         fn oldest_seq<'a>(&'a self) -> BoxFuture<'a, Result<Option<u64>, StoreError>> {
             self.inner.oldest_seq()
+        }
+        fn query_subjects<'a>(
+            &'a self,
+            query: &'a EventQuery,
+            offset: u32,
+            limit: u32,
+        ) -> BoxFuture<'a, Result<Vec<SubjectGroup>, StoreError>> {
+            self.inner.query_subjects(query, offset, limit)
+        }
+        fn query_events<'a>(
+            &'a self,
+            query: &'a EventQuery,
+            before: Option<&'a EventCursor>,
+            limit: u32,
+        ) -> BoxFuture<'a, Result<Vec<Event>, StoreError>> {
+            self.inner.query_events(query, before, limit)
+        }
+        fn distinct_values<'a>(
+            &'a self,
+            connection: Option<&'a str>,
+            path: &'a str,
+            limit: u32,
+        ) -> BoxFuture<'a, Result<Vec<ValueCount>, StoreError>> {
+            self.inner.distinct_values(connection, path, limit)
+        }
+        fn hook_runs<'a>(
+            &'a self,
+            query: &'a HookRunQuery,
+        ) -> BoxFuture<'a, Result<Vec<HookRunRecord>, StoreError>> {
+            self.inner.hook_runs(query)
+        }
+        fn hook_last_runs<'a>(&'a self) -> BoxFuture<'a, Result<Vec<HookRunRecord>, StoreError>> {
+            self.inner.hook_last_runs()
         }
         fn store_id<'a>(&'a self) -> BoxFuture<'a, Result<String, StoreError>> {
             self.inner.store_id()

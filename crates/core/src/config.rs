@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use globset::{Glob, GlobBuilder};
 use serde::{Deserialize, Serialize};
 
-use crate::event::{Category, Level};
+use crate::event::{Category, Level, event_types};
 use crate::hooks::placeholder_paths;
 
 const DEFAULT_TOML: &str = include_str!("../assets/config.default.toml");
@@ -251,6 +251,30 @@ pub fn resolve_level(
         .unwrap_or_default()
 }
 
+/// Per-connection setting for one event type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventSetting {
+    Off,
+    Level(Level),
+}
+
+impl EventSetting {
+    /// "off", "ignore", "pane", "alert"; anything else None.
+    pub fn parse(s: &str) -> Option<EventSetting> {
+        match s {
+            "off" => Some(EventSetting::Off),
+            _ => Level::parse(s).map(EventSetting::Level),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EventSetting::Off => "off",
+            EventSetting::Level(l) => l.as_str(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConnectionConfig {
     pub id: String,
@@ -264,9 +288,21 @@ pub struct ConnectionConfig {
     /// Levels for this connection; overrides the global `[notify]`.
     #[serde(default)]
     pub notify: NotifyConfig,
+    /// Per event type: off, ignore, pane or alert; validated by `Config::validate` and `Config::validate_providers`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub events: BTreeMap<String, String>,
     /// Provider-specific keys.
     #[serde(flatten)]
     pub settings: toml::Table,
+}
+
+impl ConnectionConfig {
+    /// The parsed setting for an event type; None when unset or unparseable.
+    pub fn event_setting(&self, event_type: &str) -> Option<EventSetting> {
+        self.events
+            .get(event_type)
+            .and_then(|v| EventSetting::parse(v))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -531,6 +567,17 @@ impl Config {
             }
             check_globs(&mut errs, &format!("{at}.bots"), &c.bots);
             check_notify(&mut errs, &format!("{at}.notify"), &c.notify);
+            for (ty, value) in &c.events {
+                let path = format!("{at}.events.{ty}");
+                if event_types::CORE.contains(&ty.as_str()) {
+                    errs.push(ConfigError::new(
+                        path,
+                        "system event types cannot be set per connection",
+                    ));
+                } else if EventSetting::parse(value).is_none() {
+                    errs.push(ConfigError::new(path, "must be off, ignore, pane or alert"));
+                }
+            }
             if !c.notify.rules.is_empty() {
                 errs.push(ConfigError::new(
                     format!("{at}.notify.rules"),
@@ -963,6 +1010,51 @@ notify = { bogus = "alert", pr = "loud", group = { bogus = "pane", deploy = "lou
             );
         }
         assert_eq!(got.len(), expected.len());
+    }
+
+    #[test]
+    fn events_parse_and_stay_out_of_settings() {
+        let none =
+            Config::from_toml_str("[[connections]]\nid = \"a\"\nprovider = \"fake\"\n").unwrap();
+        assert!(none.connections[0].events.is_empty());
+        let cfg = Config::from_toml_str(
+            "[[connections]]\nid = \"a\"\nprovider = \"fake\"\nevents = { \"pr.created\" = \"off\", \"pr.updated\" = \"pane\" }\n",
+        )
+        .unwrap();
+        let c = &cfg.connections[0];
+        assert!(!c.settings.contains_key("events"));
+        assert_eq!(c.event_setting("pr.created"), Some(EventSetting::Off));
+        assert_eq!(
+            c.event_setting("pr.updated"),
+            Some(EventSetting::Level(Level::Pane))
+        );
+        assert_eq!(c.event_setting("pr.merged"), None);
+        for s in ["off", "ignore", "pane", "alert"] {
+            assert_eq!(EventSetting::parse(s).map(EventSetting::as_str), Some(s));
+        }
+    }
+
+    #[test]
+    fn events_validation_rejects_bad_values_and_system_types() {
+        let toml = "[[connections]]\nid = \"a\"\nprovider = \"fake\"\nevents = { \"pr.created\" = \"loud\", \"auth.failed\" = \"off\" }\n";
+        let errs = Config::from_toml_str(toml).expect_err("rejected");
+        let got: Vec<(&str, &str)> = errs
+            .iter()
+            .map(|e| (e.path.as_str(), e.message.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (
+                    "connections[0].events.auth.failed",
+                    "system event types cannot be set per connection"
+                ),
+                (
+                    "connections[0].events.pr.created",
+                    "must be off, ignore, pane or alert"
+                ),
+            ]
+        );
     }
 
     #[test]

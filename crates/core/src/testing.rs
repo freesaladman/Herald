@@ -21,6 +21,7 @@ type PollResult = Result<PollOutcome, ProviderError>;
 struct SourceScript {
     name: &'static str,
     tier: Tier,
+    event_types: Vec<&'static str>,
     queue: VecDeque<PollResult>,
     calls: Vec<SyncContext>,
     hold: tokio::sync::watch::Sender<bool>,
@@ -100,10 +101,17 @@ impl FakeProvider {
         self.lock().sources.push(SourceScript {
             name,
             tier,
+            event_types: Vec::new(),
             queue: VecDeque::new(),
             calls: Vec::new(),
             hold: tokio::sync::watch::channel(false).0,
         });
+    }
+
+    /// Declares the event types `source` emits. Panics if the source is not registered.
+    pub fn set_event_types(&self, source: &str, types: &[&'static str]) {
+        let found = self.with_source(source, |s| s.event_types = types.to_vec());
+        assert!(found.is_some(), "fake source '{source}' not registered");
     }
 
     /// Queues the result of the next unconsumed poll of `source`. An empty queue
@@ -306,7 +314,7 @@ impl ProviderFactory for FakeProviderFactory {
             .map(|s| SourceInfo {
                 name: s.name,
                 tier: s.tier,
-                event_types: Vec::new(),
+                event_types: s.event_types.clone(),
             })
             .collect()
     }

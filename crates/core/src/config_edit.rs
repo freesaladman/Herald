@@ -63,6 +63,7 @@ impl ConnectionDraft {
             },
             bots: self.bots.clone(),
             notify: NotifyConfig::default(),
+            events: BTreeMap::new(),
             settings,
         })
     }

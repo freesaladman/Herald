@@ -296,6 +296,7 @@ mod tests {
         secrets.set("conn", "pat").unwrap();
         let cfg = ConnectionConfig {
             notify: Default::default(),
+            events: Default::default(),
             id: "conn".into(),
             provider: "ado".into(),
             enabled: true,

@@ -198,3 +198,21 @@ describe("Connections initialEditId", () => {
     expect(screen.queryByRole("button", { name: /^Replace / })).toBeNull();
   });
 });
+
+describe("Connections events action", () => {
+  it("opens the events panel in place of the list and goes back", async () => {
+    setup((cmd) => {
+      if (cmd === "list_providers")
+        return [{ kind: "ado", displayName: "Azure DevOps" }];
+      if (cmd === "get_event_types")
+        return { provider: "ado", connectionId: "conn-a", types: [], pausedSources: [] };
+      return null;
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Events" }));
+    expect(await screen.findByText(/^events ·/)).toBeTruthy();
+    expect(screen.queryByLabelText("Add connection")).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Back to connections" }));
+    expect(await screen.findByLabelText("Add connection")).toBeTruthy();
+  });
+});

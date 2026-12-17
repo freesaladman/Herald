@@ -1112,6 +1112,7 @@ mod tests {
             enabled: true,
             auth_method: "pat".into(),
             bots: vec![],
+            events: Default::default(),
             settings: std::collections::BTreeMap::from([(
                 "organization".to_string(),
                 serde_json::json!(org),

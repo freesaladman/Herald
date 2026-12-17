@@ -7,6 +7,7 @@ import {
 } from "../api";
 import { errorMessage } from "../pane/ConnectionWizard";
 import { SubHeader } from "../pane/SubHeader";
+import { DelayedLoading } from "./DelayedLoading";
 import { EventTypesEditor } from "./EventTypesEditor";
 
 type EventMap = Record<string, EventSettingValue>;
@@ -89,7 +90,7 @@ export function ConnectionEvents({
         events · {providerName} · <strong>{connectionId}</strong>
       </SubHeader>
       {catalogue === null && error === null && (
-        <div className="muted">Loading...</div>
+        <DelayedLoading label="loading event types" />
       )}
       {catalogue !== null && (
         <>

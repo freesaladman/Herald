@@ -27,6 +27,7 @@ import {
   type ValueCount,
 } from "../api";
 import { relativeTime } from "../pane/RecordRow";
+import { DelayedLoading } from "./DelayedLoading";
 import { EventDetail } from "./EventDetail";
 import { COMMON_COLUMNS, providerDef, valueAt, type Column } from "./providers";
 import { hasToken, parseQuery, setToken, toggleToken } from "./query";
@@ -34,7 +35,6 @@ import { hasToken, parseQuery, setToken, toggleToken } from "./query";
 const GROUP_PAGE = 50;
 const EVENT_PAGE = 50;
 const DEBOUNCE_MS = 300;
-const LOADING_DELAY_MS = 200;
 const RAIL_KEY = "herald.main.railWidth";
 const DETAIL_KEY = "herald.main.detailHeight";
 const RAIL_MIN = 140;
@@ -189,16 +189,6 @@ function Separator({ label, orientation, value, min, max, onResize, leading }: S
       }}
     />
   );
-}
-
-// Fast loads never flash the line, which would pop in and shift the rows below it.
-function DelayedLoading() {
-  const [shown, setShown] = useState(false);
-  useEffect(() => {
-    const t = setTimeout(() => setShown(true), LOADING_DELAY_MS);
-    return () => clearTimeout(t);
-  }, []);
-  return shown ? <div className="muted">loading</div> : null;
 }
 
 interface Expanded {

@@ -5,6 +5,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type {
   ConnectionDraft,
   ConnectionStatus,
+  EventTypeRow,
   ProviderDescriptor,
   ScopeOption,
 } from "../api";
@@ -79,7 +80,20 @@ const existingDraft: ConnectionDraft = {
     projects: ["alpha", "gone"],
     custom_flag: "keep-me",
   },
+  events: { "branch.pushed": "off" },
 };
+
+const eventRows: EventTypeRow[] = [
+  {
+    type: "branch.pushed",
+    category: "code",
+    sources: ["branches"],
+    setting: null,
+    defaultLevel: "pane",
+    ruleCount: 0,
+    stored: 0,
+  },
+];
 
 const scopeOptions: ScopeOption[] = [
   { id: "alpha", name: "alpha" },
@@ -104,6 +118,13 @@ function setup(
     if (cmd === "list_connections") return connections;
     if (cmd === "test_draft_connection") return who;
     if (cmd === "list_draft_scopes") return scopeOptions;
+    if (cmd === "get_event_types")
+      return {
+        provider: "ado",
+        connectionId: null,
+        types: eventRows,
+        pausedSources: [],
+      };
     return null;
   });
   render(<Connections connections={connections} secretsNative={true} />);
@@ -165,6 +186,7 @@ describe("ConnectionWizard sign-in step", () => {
         authMethod: "pat",
         bots: ["*Build Service*"],
         settings: { organization: "My Org", projects: [] },
+        events: {},
       },
       secret: "s3cret",
       originalId: null,
@@ -526,7 +548,9 @@ describe("Connection wizard header", () => {
 
   it("renders the provider step as cards from listProviders and marks done steps", async () => {
     setup();
-    await userEvent.click(screen.getByRole("button", { name: "Add connection" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Add connection" }),
+    );
     const dialog = await screen.findByRole("dialog", {
       name: "Connection wizard",
     });
@@ -541,11 +565,105 @@ describe("Connection wizard header", () => {
       "step",
     );
     await userEvent.click(cards[0]);
-    expect(screen.getByText(/1\. Provider/).className).toBe(
-      "wizard-step-done",
-    );
+    expect(screen.getByText(/1\. Provider/).className).toBe("wizard-step-done");
     expect(screen.getByText(/2\. Sign in/).getAttribute("aria-current")).toBe(
       "step",
     );
+  });
+});
+
+describe("ConnectionWizard events step", () => {
+  const level = (type: string) =>
+    within(screen.getByRole("radiogroup", { name: `Level for ${type}` }));
+
+  it("sends a changed event type in the saved draft", async () => {
+    const calls = setup();
+    await toDetails();
+    await click("events →");
+    await userEvent.click(
+      await level("branch.pushed").findByRole("radio", { name: "off" }),
+    );
+    await click("Save");
+    await vi.waitFor(() => expect(find("save_connection", calls)).toBeTruthy());
+    const draft = find("save_connection", calls)?.args.draft as ConnectionDraft;
+    expect(draft.events).toEqual({ "branch.pushed": "off" });
+    expect(find("get_event_types", calls)?.args).toEqual({
+      provider: "ado",
+      connectionId: null,
+    });
+  });
+
+  it("keeps the original events when an edit never opens the step", async () => {
+    const calls = setup(() => undefined, [existing]);
+    await click("Edit");
+    await screen.findByLabelText(/Organization/);
+    await click("Continue without testing");
+    await screen.findByLabelText("Name");
+    await click("Save");
+    await vi.waitFor(() => expect(find("save_connection", calls)).toBeTruthy());
+    const draft = find("save_connection", calls)?.args.draft as ConnectionDraft;
+    expect(draft.events).toEqual({ "branch.pushed": "off" });
+    expect(find("get_event_types", calls)).toBeUndefined();
+  });
+
+  it("resets events when the provider changes", async () => {
+    const calls = setup();
+    await toDetails();
+    await click("events →");
+    await userEvent.click(
+      await level("branch.pushed").findByRole("radio", { name: "off" }),
+    );
+    await click("Back");
+    await click("Back");
+    await click("Back");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Azure DevOps" }),
+    );
+    await userEvent.type(screen.getByLabelText(/Organization/), "My Org");
+    await userEvent.type(screen.getByLabelText("Token"), "s3cret");
+    await click("Test and continue");
+    await screen.findByLabelText("Name");
+    await click("Save");
+    await vi.waitFor(() => expect(find("save_connection", calls)).toBeTruthy());
+    const draft = find("save_connection", calls)?.args.draft as ConnectionDraft;
+    expect(draft.events).toEqual({});
+  });
+
+  it("still saves when the event types fail to load", async () => {
+    const calls = setup((cmd) => {
+      if (cmd === "get_event_types") throw "catalogue unavailable";
+      return undefined;
+    });
+    await toDetails();
+    await click("events →");
+    expect(await screen.findByText(/catalogue unavailable/)).toBeTruthy();
+    await click("Save");
+    await vi.waitFor(() => expect(find("save_connection", calls)).toBeTruthy());
+  });
+
+  it("sends events: {} when an edit sets a seeded type back to default", async () => {
+    const calls = setup(() => undefined, [existing]);
+    await click("Edit");
+    await screen.findByLabelText(/Organization/);
+    await click("Continue without testing");
+    await screen.findByLabelText("Name");
+    await click("events →");
+    await userEvent.click(
+      await level("branch.pushed").findByRole("radio", { name: /default/ }),
+    );
+    await click("Save");
+    await vi.waitFor(() => expect(find("save_connection", calls)).toBeTruthy());
+    const draft = find("save_connection", calls)?.args.draft as ConnectionDraft;
+    expect(draft.events).toEqual({});
+  });
+
+  it("returns to the details step to show the name error when saving from events", async () => {
+    const calls = setup();
+    await toDetails();
+    await userEvent.clear(screen.getByLabelText("Name"));
+    await click("events →");
+    await click("Save");
+    expect(await screen.findByText("Name is required")).toBeTruthy();
+    expect(find("save_connection", calls)).toBeUndefined();
   });
 });

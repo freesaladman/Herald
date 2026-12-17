@@ -21,6 +21,9 @@ pub struct ConnectionDraft {
     pub enabled: bool,
     pub auth_method: String,
     pub bots: Vec<String>,
+    /// Per event type level; the draft owns it, so a save replaces the stored map.
+    #[serde(default)]
+    pub events: BTreeMap<String, String>,
     /// Provider fields: a string or an array of strings.
     pub settings: BTreeMap<String, serde_json::Value>,
 }
@@ -41,6 +44,7 @@ impl ConnectionDraft {
             enabled: cfg.enabled,
             auth_method: cfg.auth.method.clone(),
             bots: cfg.bots.clone(),
+            events: cfg.events.clone(),
             settings,
         }
     }
@@ -63,7 +67,7 @@ impl ConnectionDraft {
             },
             bots: self.bots.clone(),
             notify: NotifyConfig::default(),
-            events: BTreeMap::new(),
+            events: self.events.clone(),
             settings,
         })
     }
@@ -98,6 +102,12 @@ fn connection_table(cfg: &ConnectionConfig) -> Result<Table, ConfigError> {
     t.insert("auth", Item::Value(Value::InlineTable(auth)));
     if !cfg.bots.is_empty() {
         t.insert("bots", Item::Value(string_array(&cfg.bots)));
+    }
+    if !cfg.events.is_empty() {
+        t.insert(
+            "events",
+            Item::Value(Value::InlineTable(events_inline_table(&cfg.events))),
+        );
     }
     let mut keys: Vec<&String> = cfg.settings.keys().collect();
     keys.sort();
@@ -208,6 +218,7 @@ pub fn prepare_save(
             if let Some(slot) = tables.get_mut(i) {
                 let mut table = new_table;
                 carry_over_unknown_keys(slot, &mut table, draft, registry);
+                keep_unchanged_events(slot, &mut table, draft);
                 *table.decor_mut() = slot.decor().clone();
                 *slot = table;
             }
@@ -242,9 +253,28 @@ fn carry_over_unknown_keys(
         .collect();
     for (key, item) in old.iter() {
         let known = RESERVED_KEYS.contains(&key) || described.iter().any(|d| d == key);
-        if !known && !draft.settings.contains_key(key) {
+        if !known && key != "events" && !draft.settings.contains_key(key) {
             new.insert(key, item.clone());
         }
+    }
+}
+
+/// When the draft's events equal the stored ones, keep the stored entry so its comments
+/// and formatting survive.
+fn keep_unchanged_events(old: &Table, new: &mut Table, draft: &ConnectionDraft) {
+    let Some((key, item)) = old.get_key_value("events") else {
+        return;
+    };
+    let Some(stored) = item.as_table_like() else {
+        return;
+    };
+    let same = stored.len() == draft.events.len()
+        && stored.iter().all(|(k, v)| {
+            v.as_str()
+                .is_some_and(|s| draft.events.get(k).is_some_and(|d| d == s))
+        });
+    if same && !draft.events.is_empty() {
+        new.insert_formatted(key, item.clone());
     }
 }
 
@@ -457,6 +487,7 @@ mod tests {
             enabled: true,
             auth_method: "token".into(),
             bots: vec![],
+            events: BTreeMap::new(),
             settings: BTreeMap::from([("host".to_string(), json!("example.test"))]),
         }
     }
@@ -790,5 +821,86 @@ mod tests {
 
         assert_eq!(std::fs::read(&path).unwrap(), before);
         assert!(!path.with_file_name("config.toml.tmp").exists());
+    }
+    fn draft_b(events: BTreeMap<String, String>) -> ConnectionDraft {
+        ConnectionDraft {
+            auth_method: "none".into(),
+            events,
+            settings: BTreeMap::new(),
+            ..draft("b")
+        }
+    }
+
+    #[test]
+    fn draft_round_trips_events_through_from_config() {
+        let (_d, path) = events_setup();
+        let d = ConnectionDraft::from_config(&load(&path).connections[1]);
+        assert_eq!(d.events, events(&[("pr.created", "off")]));
+        assert_eq!(d.to_connection_config().unwrap().events, d.events);
+    }
+
+    #[test]
+    fn save_adds_a_connection_with_events() {
+        let (_d, path) = events_setup();
+        let mut d = draft("c");
+        d.events = events(&[("run.failed", "alert"), ("pr.created", "pane")]);
+        save_connection(&path, &d, None, &events_registry()).unwrap();
+
+        let out = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            out.contains("events = { \"pr.created\" = \"pane\", \"run.failed\" = \"alert\" }"),
+            "{out}"
+        );
+        assert_eq!(load(&path).connections[2].events, d.events);
+    }
+
+    #[test]
+    fn save_replaces_events_with_the_drafts() {
+        let (_d, path) = events_setup();
+        let d = draft_b(events(&[("pr.updated", "ignore")]));
+        save_connection(&path, &d, Some("b"), &events_registry()).unwrap();
+
+        let out = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(out.matches("events = ").count(), 1, "{out}");
+        assert_eq!(load(&path).connections[1].events, d.events);
+    }
+
+    #[test]
+    fn save_with_empty_events_removes_the_key() {
+        let (_d, path) = events_setup();
+        save_connection(
+            &path,
+            &draft_b(BTreeMap::new()),
+            Some("b"),
+            &events_registry(),
+        )
+        .unwrap();
+
+        let out = std::fs::read_to_string(&path).unwrap();
+        assert!(!out.contains("events"), "{out}");
+        assert!(load(&path).connections[1].events.is_empty());
+    }
+
+    #[test]
+    fn save_with_unchanged_events_keeps_their_comments() {
+        let (_d, path) = events_setup();
+        let d = draft_b(events(&[("pr.created", "off")]));
+        save_connection(&path, &d, Some("b"), &events_registry()).unwrap();
+
+        let out = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            out.contains("# about events\nevents = { \"pr.created\" = \"off\" } # trailing"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn save_rejects_a_bad_events_value_without_writing() {
+        let (_d, path) = events_setup();
+        let before = std::fs::read(&path).unwrap();
+        let d = draft_b(events(&[("pr.created", "loud")]));
+
+        assert!(save_connection(&path, &d, Some("b"), &events_registry()).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 }

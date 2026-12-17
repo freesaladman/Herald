@@ -8,20 +8,25 @@ import {
 import {
   ApiError,
   getConnectionDraft,
+  getEventTypes,
   listDraftScopes,
   listProviders,
   saveConnection,
   testDraftConnection,
   type AuthMethodSpec,
   type ConnectionDraft,
+  type EventSettingValue,
+  type EventTypeRow,
   type FieldSpec,
   type ProviderDescriptor,
   type ScopeOption,
 } from "../api";
+import { DelayedLoading } from "../main-window/DelayedLoading";
+import { EventTypesEditor } from "../main-window/EventTypesEditor";
 
 const NAME_PATTERN = /^[a-z0-9-]+$/;
 const NAME_MESSAGE = "Use lowercase letters, digits and - only";
-const STEPS = ["Provider", "Sign in", "Details"];
+const STEPS = ["Provider", "Sign in", "Details", "Events"];
 const SEARCH_THRESHOLD = 10;
 
 export function errorMessage(e: unknown): string {
@@ -64,6 +69,11 @@ type ScopeLoad =
   | { status: "loading" }
   | { status: "error"; message: string }
   | { status: "ready"; options: ScopeOption[] };
+
+type EventsLoad =
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | { status: "ready"; rows: EventTypeRow[] };
 
 const ids = (...parts: (string | false | null | undefined)[]) =>
   parts.filter(Boolean).join(" ") || undefined;
@@ -227,6 +237,10 @@ export function ConnectionWizard({
   const [loads, setLoads] = useState<Record<string, ScopeLoad>>({});
   // Settings the descriptor does not describe (hand-edited); saved back untouched.
   const [extra, setExtra] = useState<ConnectionDraft["settings"]>({});
+  const [events, setEvents] = useState<Record<string, EventSettingValue>>({});
+  const [eventsLoad, setEventsLoad] = useState<EventsLoad>({
+    status: "loading",
+  });
   const [bots, setBots] = useState("");
   const [enabled, setEnabled] = useState(true);
   const [authMethod, setAuthMethod] = useState("");
@@ -269,6 +283,7 @@ export function ConnectionWizard({
       setAuthMethod(draft.authMethod);
       setSavedMethod(draft.authMethod);
       setExtra(draft.settings);
+      setEvents(draft.events ?? {});
       const vals: Record<string, string> = {};
       const sel: Record<string, string[]> = {};
       for (const f of p.fields) {
@@ -288,8 +303,31 @@ export function ConnectionWizard({
     };
   }, [editId]);
 
+  const providerKind = provider?.kind;
+  useEffect(() => {
+    if (step !== 4 || !providerKind) return;
+    let cancelled = false;
+    getEventTypes(providerKind, editId ?? undefined)
+      .then((r) => {
+        if (!cancelled) setEventsLoad({ status: "ready", rows: r.types });
+      })
+      .catch((e) => {
+        if (!cancelled)
+          setEventsLoad({ status: "error", message: errorMessage(e) });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [step, providerKind, editId]);
+
+  const openEvents = () => {
+    setEventsLoad({ status: "loading" });
+    setStep(4);
+  };
+
   const pickProvider = (p: ProviderDescriptor) => {
     setProvider(p);
+    setEvents({});
     setAuthMethod(p.authMethods[0]?.id ?? "");
     setBots(p.defaultBots.join("\n"));
     setError(null);
@@ -342,6 +380,7 @@ export function ConnectionWizard({
       authMethod,
       bots: parseList(bots),
       settings,
+      events,
     };
   };
 
@@ -409,7 +448,11 @@ export function ConnectionWizard({
   const save = async (e: FormEvent) => {
     e.preventDefault();
     setShowErrors(true);
-    if (nameError) return;
+    if (nameError) {
+      // The name error only renders on the details step.
+      setStep(3);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -723,6 +766,63 @@ export function ConnectionWizard({
                 {advancedFields.map(fieldInput)}
               </div>
             </details>
+            <div className="wizard-actions">
+              <button
+                type="button"
+                className="btn-ghost btn-muted"
+                aria-label="Cancel"
+                onClick={cancel}
+              >
+                cancel
+              </button>
+              <button
+                type="button"
+                className="btn-ghost btn-muted"
+                aria-label="Back"
+                onClick={goBack}
+              >
+                back
+              </button>
+              <button
+                type="button"
+                className="btn-ghost btn-muted"
+                onClick={openEvents}
+              >
+                events →
+              </button>
+              <button
+                type="submit"
+                className="btn"
+                aria-label="Save"
+                disabled={busy}
+              >
+                save
+              </button>
+            </div>
+          </form>
+        )}
+
+        {step === 4 && provider && (
+          <form onSubmit={(e) => void save(e)} className="wizard" noValidate>
+            <div className="section-label">event types</div>
+            <span className="field-help">
+              Optional. Everything stays on its default unless you change it.
+            </span>
+            {eventsLoad.status === "loading" && (
+              <DelayedLoading label="loading event types" />
+            )}
+            {eventsLoad.status === "error" && (
+              <div className="field-error" role="alert">
+                {eventsLoad.message}
+              </div>
+            )}
+            {eventsLoad.status === "ready" && (
+              <EventTypesEditor
+                rows={eventsLoad.rows}
+                value={events}
+                onChange={setEvents}
+              />
+            )}
             <div className="wizard-actions">
               <button
                 type="button"

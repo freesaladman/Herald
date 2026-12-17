@@ -170,6 +170,8 @@ pub trait Store: Send + Sync + 'static {
         synced: DateTime<Utc>,
         success: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<()>>;
+    /// Removes the watermark so the next `get_watermark` is `None`; a missing key is Ok.
+    fn clear_watermark<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<()>>;
     fn get_snapshot_json<'a>(
         &'a self,
         key: &'a str,

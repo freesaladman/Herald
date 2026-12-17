@@ -837,6 +837,12 @@ impl SqliteStore {
         Ok(())
     }
 
+    fn clear_watermark(&self, key: &str) -> Result<()> {
+        self.lock()?
+            .execute("DELETE FROM watermarks WHERE key = ?1", params![key])?;
+        Ok(())
+    }
+
     fn get_snapshot<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
         let json: Option<String> = self
             .lock()?
@@ -1018,6 +1024,11 @@ impl Store for SqliteStore {
     ) -> BoxFuture<'a, Result<()>> {
         let key = key.to_owned();
         self.blocking(move |s| s.set_watermark(&key, synced, success))
+    }
+
+    fn clear_watermark<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<()>> {
+        let key = key.to_owned();
+        self.blocking(move |s| s.clear_watermark(&key))
     }
 
     fn get_snapshot_json<'a>(

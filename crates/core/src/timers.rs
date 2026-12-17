@@ -331,6 +331,9 @@ mod tests {
         ) -> BoxFuture<'a, Result<(), StoreError>> {
             self.inner.set_watermark(key, synced, success)
         }
+        fn clear_watermark<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.inner.clear_watermark(key)
+        }
         fn get_snapshot_json<'a>(
             &'a self,
             key: &'a str,

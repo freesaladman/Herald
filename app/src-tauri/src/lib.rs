@@ -417,6 +417,7 @@ pub fn run() {
             None,
         ))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(QuitFlag::default())
         .manage(AppliedConfig::default())
         .manage(log_guard)

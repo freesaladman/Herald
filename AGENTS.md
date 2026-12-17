@@ -18,6 +18,7 @@ Desktop watcher (Tauri 2 + React) and CLI that polls a provider (Azure DevOps fi
 - OS-specific code behind `#[cfg]` with fallbacks.
 - Tests: unit, wiremock, JSON fixtures; engine tests via FakeProvider. Tests never touch the real home/runtime dirs or set env vars.
 - TS: strict, ESLint clean, function components, no `any`, Vitest.
+- Main window UI: follow `docs/ui-style.md`.
 - Comments: terse, non-obvious only, no change history, no em dashes.
 - Stream access checks: token, loopback peer, reject any `Origin`.
 - Provider access is GET only.

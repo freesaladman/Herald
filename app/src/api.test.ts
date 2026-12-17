@@ -56,6 +56,12 @@ describe("command wrappers", () => {
       { name: "h", sinceHours: 168 },
     ],
     ["openConfigFile", () => api.openConfigFile(), "open_config_file", undefined],
+    [
+      "pickDirectory",
+      () => api.pickDirectory("C:/x"),
+      "plugin:dialog|open",
+      { options: { directory: true, multiple: false, defaultPath: "C:/x" } },
+    ],
     ["getUiState", () => api.getUiState(), "get_ui_state", undefined],
     ["setPinned", () => api.setPinned(true), "set_pinned", { pinned: true }],
     [

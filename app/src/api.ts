@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
 
 export type Level = "alert" | "pane" | "ignore";
 export type Severity = "critical" | "warn" | "success" | "info";
@@ -479,3 +480,5 @@ export const previewHookMatches = (
 export const lastHookMatch = (name: string, sinceHours: number) =>
   call<Event | null>("last_hook_match", { name, sinceHours });
 export const openConfigFile = () => call<void>("open_config_file");
+export const pickDirectory = async (start?: string): Promise<string | null> =>
+  open({ directory: true, multiple: false, defaultPath: start || undefined });

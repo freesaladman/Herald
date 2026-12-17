@@ -4,6 +4,7 @@ import {
   distinctValues,
   getHookToml,
   listEventTypes,
+  pickDirectory,
   previewHookMatches,
   saveHook,
   saveHookToml,
@@ -878,11 +879,27 @@ export function HookEditor({
               <label htmlFor={id("cwd")} className="editor-key editor-sub-label">
                 Working directory
               </label>
-              <input
-                id={id("cwd")}
-                value={form.cwd}
-                onChange={(e) => set("cwd", e.target.value)}
-              />
+              <div className="editor-cwd-field">
+                <input
+                  id={id("cwd")}
+                  value={form.cwd}
+                  onChange={(e) => set("cwd", e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  aria-label="Browse for working directory"
+                  onClick={() => {
+                    pickDirectory(form.cwd)
+                      .then((dir) => {
+                        if (dir) set("cwd", dir);
+                      })
+                      .catch(() => {});
+                  }}
+                >
+                  browse
+                </button>
+              </div>
             </div>
             </div>
 

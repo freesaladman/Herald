@@ -19,6 +19,7 @@ function setup(
     preview?: (hook: HookConfig) => HookMatchPreview | Promise<HookMatchPreview>;
     seen?: Array<{ value: string; count: number }>;
     types?: string[];
+    picked?: string | null;
   } = {},
 ) {
   const calls: Array<{ cmd: string; args: unknown }> = [];
@@ -29,6 +30,7 @@ function setup(
       return opts.preview ? opts.preview(hook) : { matches: [], scanned: 0, truncated: false };
     }
     if (cmd === "distinct_values") return opts.seen ?? [];
+    if (cmd === "plugin:dialog|open") return opts.picked ?? null;
     if (cmd === "list_event_types") return opts.types ?? [];
     if (cmd === "get_hook_toml") return '[[hooks]]\nname = "notify"\n';
     if ((cmd === "save_hook" || cmd === "save_hook_toml") && opts.saveError)
@@ -47,6 +49,27 @@ afterEach(() => {
 });
 
 describe("HookEditor", () => {
+  it("browse sets the working directory and starts the picker at the current one", async () => {
+    const user = userEvent.setup();
+    const { calls } = setup({ ...existing, cwd: "C:/old" }, { picked: "C:/picked" });
+    await user.click(screen.getByText("more"));
+    await user.click(screen.getByRole("button", { name: "Browse for working directory" }));
+    await waitFor(() => expect(screen.getByLabelText("Working directory")).toHaveValue("C:/picked"));
+    const open = calls.find((c) => c.cmd === "plugin:dialog|open");
+    expect(open?.args).toMatchObject({
+      options: { directory: true, multiple: false, defaultPath: "C:/old" },
+    });
+  });
+
+  it("cancelling the picker keeps the working directory", async () => {
+    const user = userEvent.setup();
+    const { calls } = setup({ ...existing, cwd: "C:/old" }, { picked: null });
+    await user.click(screen.getByText("more"));
+    await user.click(screen.getByRole("button", { name: "Browse for working directory" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "plugin:dialog|open")).toBe(true));
+    expect(screen.getByLabelText("Working directory")).toHaveValue("C:/old");
+  });
+
   it("saves a new hook with Rust defaults in snake_case and a null originalName", async () => {
     const user = userEvent.setup();
     const { calls, onSaved } = setup(null);

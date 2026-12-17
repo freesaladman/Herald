@@ -1704,6 +1704,10 @@ body[data-route="main"] #root {
   gap: 18px;
 }
 
+.main-window .editor-advanced > summary {
+  cursor: pointer;
+}
+
 .main-window .editor-sub {
   display: flex;
   flex-direction: column;
@@ -1723,6 +1727,17 @@ body[data-route="main"] #root {
 
 .main-window .editor-sub > .editor-row-grid:first-child {
   grid-template-columns: minmax(0, 1fr);
+}
+
+.main-window .editor-cwd-field {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.main-window .editor-cwd-field > input {
+  flex: 1;
+  min-width: 0;
 }
 
 .main-window .editor-sub-label {
